@@ -49,7 +49,7 @@ public class DeflateFileCompressor : IFileCompressor
 		{
 			await using (Stream inputStream = new FileStream(Path.Combine(inputDirectory, inputFile), FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, Constants.OpenFileStreamsAsync))
 			{
-				await inputStream.CopyToAsync(deflateStream);
+				await inputStream.CopyToAsync(deflateStream, Constants.GetBufferSize(inputStream.Length));
 			}
 		}
 

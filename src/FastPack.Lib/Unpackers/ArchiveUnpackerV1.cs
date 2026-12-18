@@ -108,7 +108,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private async Task<Manifest> GetManifestFromFile(string inputFile)
 	{
-		await using Stream fileStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, Constants.OpenFileStreamsAsync);
+		await using Stream fileStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.LargeBufferSize, Constants.OpenFileStreamsAsync);
 		return await GetManifestFromStream(fileStream);
 	}
 
@@ -292,7 +292,8 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private async Task ReadFromDataStream(string inputFile, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
 	{
-		await using Stream fileStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, Constants.OpenFileStreamsAsync);
+		// The decompressor reads in small (8 KiB) blocks. A buffer that holds the whole entry (up to 1 MiB) reduces the number of file system reads.
+		await using Stream fileStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.GetBufferSize(manifestEntry.DataSize), Constants.OpenFileStreamsAsync);
 		await using SubStream archiveSubStream = new(fileStream, manifestEntry.DataIndex, manifestEntry.DataSize);
 		await readFromStreamAction(archiveSubStream);
 	}
