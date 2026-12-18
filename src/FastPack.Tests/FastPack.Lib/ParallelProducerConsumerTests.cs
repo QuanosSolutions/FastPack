@@ -77,7 +77,10 @@ public class ParallelProducerConsumerTests
 				await Task.Delay(i.Size * 10);
 				sum += i.Value;
 				Interlocked.Add(ref currentSize, -1 * i.Size);
-				signal.Release();
+				// The signal may still be set from an earlier item if the producer did not wait in between.
+				// Releasing it again would exceed the maximum count of 1 and throw a SemaphoreFullException.
+				if (signal.CurrentCount == 0)
+					signal.Release();
 			},
 			Environment.ProcessorCount,
 			1);
