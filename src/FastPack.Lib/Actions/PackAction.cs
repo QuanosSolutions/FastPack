@@ -285,21 +285,21 @@ public class PackAction : IAction
 				};
 				return manifestEntry;
 			});
-			lock (entry.FileSystemEntries)
+			// Only the shared list needs the lock. Building the entry, which reads file metadata, runs in parallel.
+			ManifestFileSystemEntry manifestFileSystemEntry = new() {
+				RelativePath = Path.GetRelativePath(options.InputDirectoryPath, file.FullName).Replace(Path.DirectorySeparatorChar, Constants.FastpackManifestDirectorySeparatorChar)
+			};
+			if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
 			{
-				ManifestFileSystemEntry manifestFileSystemEntry = new() {
-					RelativePath = Path.GetRelativePath(options.InputDirectoryPath, file.FullName).Replace(Path.DirectorySeparatorChar, Constants.FastpackManifestDirectorySeparatorChar)
-				};
-				if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
-				{
-					manifestFileSystemEntry.CreationDateUtc = file.CreationTimeUtc;
-					manifestFileSystemEntry.LastAccessDateUtc = file.LastAccessTimeUtc;
-					manifestFileSystemEntry.LastWriteDateUtc = file.LastWriteTimeUtc;
-				}
-				if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) && !OperatingSystem.IsWindows())
-					manifestFileSystemEntry.FilePermissions = File.GetUnixFileMode(file.FullName);
-				entry.FileSystemEntries.Add(manifestFileSystemEntry);
+				manifestFileSystemEntry.CreationDateUtc = file.CreationTimeUtc;
+				manifestFileSystemEntry.LastAccessDateUtc = file.LastAccessTimeUtc;
+				manifestFileSystemEntry.LastWriteDateUtc = file.LastWriteTimeUtc;
 			}
+			if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) && !OperatingSystem.IsWindows())
+				manifestFileSystemEntry.FilePermissions = File.GetUnixFileMode(file.FullName);
+
+			lock (entry.FileSystemEntries)
+				entry.FileSystemEntries.Add(manifestFileSystemEntry);
 			await Task.CompletedTask;
 		});
 
