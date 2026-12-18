@@ -339,7 +339,7 @@ internal class SubStreamTests
 
 		Func<Task<int>> act = async () => await subStream.ReadAsync(new byte[4].AsMemory());
 
-		// the exact exception type is an implementation detail (NotSupportedException via CanRead or ObjectDisposedException)
-		await act.Should().ThrowAsync<Exception>();
+		// PrepareRead checks for disposal before checking CanRead, so the exception type is deterministic
+		await act.Should().ThrowAsync<ObjectDisposedException>();
 	}
 }

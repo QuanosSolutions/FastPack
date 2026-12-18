@@ -23,7 +23,9 @@ internal static class LimitParallelProducerConsumer
 		int maxDegreeOfProducerParallelism,
 		int maxDegreeOfConsumerParallelism)
 	{
-		ConcurrentDictionary<TId, TSource> productionDictionary = new();
+		// Maps each in-flight id to the size that was added for it, so removing an entry subtracts exactly what was added,
+		// even if getSourceSizeFunc would return a different value later.
+		ConcurrentDictionary<TId, long> productionDictionary = new();
 		// Sum of the sizes of all entries in productionDictionary. Maintained incrementally, because summing up the
 		// dictionary for every produced item is O(n) and makes producing many small items quadratic.
 		long currentSize = 0;
@@ -41,7 +43,7 @@ internal static class LimitParallelProducerConsumer
 
 					foreach (TId id in getSourceIdFunc(source))
 					{
-						if (productionDictionary.TryAdd(id, source))
+						if (productionDictionary.TryAdd(id, sourceSize))
 							Interlocked.Add(ref currentSize, sourceSize);
 					}
 				}
@@ -55,11 +57,14 @@ internal static class LimitParallelProducerConsumer
 			async produced =>
 			{
 				await consumeFunc(produced);
-				if (productionDictionary.TryRemove(getProducedIdFunc(produced), out TSource source))
-					Interlocked.Add(ref currentSize, -getSourceSizeFunc(source));
+				if (productionDictionary.TryRemove(getProducedIdFunc(produced), out long size))
+					Interlocked.Add(ref currentSize, -size);
 
 				// Only signal if the signal is not already set. Releasing a full semaphore throws, and throwing
 				// (and catching) an exception for every consumed item is expensive.
+				// Skipping the release cannot lose a wake-up: currentSize is decremented above, before CurrentCount is
+				// checked. A producer that takes a stale signal therefore re-reads a total that already includes this
+				// decrement, and a producer that waits afterwards consumes the signal that is still set.
 				if (signalConsumeSemaphore.CurrentCount != 0)
 					return;
 				try
