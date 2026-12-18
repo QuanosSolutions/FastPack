@@ -189,7 +189,21 @@ internal class ArchiveUnpackerV1 : Unpacker
 		});
 	}
 
-	private static async Task<FileStream[]> OpenFileStreams(IEnumerable<ManifestFileSystemEntry> entries, UnpackOptions options)
+	private static FileStreamOptions CreateTargetFileStreamOptions(long size, bool useAsync)
+	{
+		// Reserving the final size up front avoids repeated file extensions and fragmentation of large files. Small
+		// files are written with a few writes anyway, and preallocating them costs more than it saves.
+		return new FileStreamOptions {
+			Mode = FileMode.Create,
+			Access = FileAccess.Write,
+			Share = FileShare.None,
+			BufferSize = Constants.BufferSize,
+			Options = useAsync ? FileOptions.Asynchronous : FileOptions.None,
+			PreallocationSize = size >= Constants.LargeBufferSize ? size : 0
+		};
+	}
+
+	private static async Task<FileStream[]> OpenFileStreams(IEnumerable<ManifestFileSystemEntry> entries, UnpackOptions options, long size)
 	{
 		// Open FileStreams for every file. If opening of one file fails we need to dispose the files that were 
 		// already opened successfully.
@@ -199,7 +213,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 			foreach (var entry in entries)
 			{
 				var path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-				openedStreams.Add(File.Open(path, FileMode.Create, FileAccess.Write));
+				openedStreams.Add(new FileStream(path, CreateTargetFileStreamOptions(size, false)));
 			}
 		}
 		catch
@@ -216,7 +230,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 	private async Task DecompressManifestEntry(UnpackOptions options, ManifestEntry manifestEntry, Manifest manifest,
 			string inputFile, IFileCompressor fileCompressor)
 	{
-		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options);
+		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options, manifestEntry.OriginalSize);
 		try
 		{
 			const int decompressionChunkSize = 2 * 1024 * 1024;
@@ -256,7 +270,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 		bool hasDuplicates = manifestEntry.FileSystemEntries.Count > 1;
 
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
-		await using (FileStream fileStream = new(firstTargetFile, FileMode.Create, FileAccess.Write, FileShare.None, Constants.BufferSize, Constants.OpenFileStreamsAsync))
+		await using (FileStream fileStream = new(firstTargetFile, CreateTargetFileStreamOptions(manifestEntry.OriginalSize, Constants.OpenFileStreamsAsync)))
 		{
 			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
 			if (!hasDuplicates)
