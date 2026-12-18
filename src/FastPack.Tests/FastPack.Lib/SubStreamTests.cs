@@ -337,7 +337,7 @@ internal class SubStreamTests
 		SubStream subStream = new(parent, 0, 10);
 		await subStream.DisposeAsync();
 
-		Func<Task> act = async () => await subStream.ReadAsync(new byte[4].AsMemory());
+		Func<Task<int>> act = async () => await subStream.ReadAsync(new byte[4].AsMemory());
 
 		// the exact exception type is an implementation detail (NotSupportedException via CanRead or ObjectDisposedException)
 		await act.Should().ThrowAsync<Exception>();
