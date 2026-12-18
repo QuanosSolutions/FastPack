@@ -165,7 +165,9 @@ internal class ArchiveUnpackerV1 : Unpacker
 	{
 		IFileCompressor fileCompressor = FileCompressorFactory.GetCompressor(manifest.CompressionAlgorithm);
 		
-		List<ManifestEntry> allFileEntries = manifestEntries.Where(x => x.Type == EntryType.File).ToList();
+		// Process the largest files first (longest processing time first). Otherwise a large file that is picked up
+		// late keeps one core busy at the end while all other cores are idle.
+		List<ManifestEntry> allFileEntries = manifestEntries.Where(x => x.Type == EntryType.File).OrderByDescending(x => x.OriginalSize).ToList();
 		
 		int filesProcessed = 0;
 		IProgress<int> unpackProgress = new Progress<int>(current => ShowProgress(current, allFileEntries.Count, "Unpack progress: ").Wait());
