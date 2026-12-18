@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
@@ -88,5 +89,46 @@ public class LimitParallelProducerConsumerTests
 			Environment.ProcessorCount);
 		sum.Should().Be(expected);
 		currentSize.Should().Be(0);
+	}
+
+	[TestCase(1)]
+	[TestCase(4)]
+	public async Task TestProcessData_Never_Exceeds_Limit_And_Consumes_All_Items(int consumers)
+	{
+		const int limit = 1000;
+		Random random = new(42);
+		List<ParallelProducerConsumerTestItem> items = Enumerable.Range(1, 2000)
+			.Select(i => new ParallelProducerConsumerTestItem { Value = i, Size = random.Next(1, 300) }).ToList();
+
+		long inFlightSize = 0;
+		long maxInFlightSize = 0;
+		ConcurrentBag<int> consumed = new();
+
+		await LimitParallelProducerConsumer.ProcessData<ParallelProducerConsumerTestItem, ParallelProducerConsumerTestItem, int>(items,
+			async i =>
+			{
+				long current = Interlocked.Add(ref inFlightSize, i.Size);
+				long observedMax;
+				while (current > (observedMax = Interlocked.Read(ref maxInFlightSize)) && Interlocked.CompareExchange(ref maxInFlightSize, current, observedMax) != observedMax)
+				{
+				}
+				await Task.Yield();
+				return i.ToIEnumerable();
+			},
+			async i =>
+			{
+				await Task.Yield();
+				consumed.Add(i.Value);
+				Interlocked.Add(ref inFlightSize, -i.Size);
+			},
+			(inProduction, current) => inProduction.Sum(x => x.Size) + current.Size <= limit,
+			source => source.Value.ToIEnumerable(),
+			produced => produced.Value,
+			Environment.ProcessorCount,
+			consumers);
+
+		consumed.Should().BeEquivalentTo(items.Select(i => i.Value));
+		maxInFlightSize.Should().BeLessThanOrEqualTo(limit);
+		Interlocked.Read(ref inFlightSize).Should().Be(0);
 	}
 }
