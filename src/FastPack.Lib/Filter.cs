@@ -15,6 +15,41 @@ internal class Filter : IFilter
 		public bool RemoveIfChildrenMissing { get; init; }
 	}
 
+	// Sorts paths ordinally, but with the path separator before every other character. That keeps all descendants of a
+	// directory directly behind it, which the include and exclude processing relies on. With a plain or culture-aware
+	// sort, siblings like "dir-x" or "dir.x" end up between "dir" and "dir/file".
+	private sealed class PathComparer : IComparer<string>
+	{
+		private readonly char _pathSeparator;
+
+		public PathComparer(char pathSeparator)
+		{
+			_pathSeparator = pathSeparator;
+		}
+
+		public int Compare(string x, string y)
+		{
+			if (ReferenceEquals(x, y))
+				return 0;
+			if (x == null)
+				return -1;
+			if (y == null)
+				return 1;
+
+			int commonPrefixLength = x.AsSpan().CommonPrefixLength(y);
+			if (commonPrefixLength == x.Length || commonPrefixLength == y.Length)
+				return x.Length.CompareTo(y.Length);
+
+			char xChar = x[commonPrefixLength];
+			char yChar = y[commonPrefixLength];
+			if (xChar == _pathSeparator)
+				return -1;
+			if (yChar == _pathSeparator)
+				return 1;
+			return xChar.CompareTo(yChar);
+		}
+	}
+
 	private sealed class PatternMatcher
 	{
 		private readonly ITextMatchProvider _textMatchProvider;
@@ -76,7 +111,8 @@ internal class Filter : IFilter
 
 	private static List<ElementState<T>> ProcessIncludes<T>(IEnumerable<T> elements, char pathSeparator, Func<T, string> getRelativePathFunc, Func<T, bool> isDirectoryFunc, PatternMatcher includeFilters)
 	{
-		List<T> elementsSortedByRelativePath = elements.OrderBy(getRelativePathFunc).ToList();
+		PathComparer pathComparer = new(pathSeparator);
+		List<T> elementsSortedByRelativePath = elements.OrderBy(getRelativePathFunc, pathComparer).ToList();
 
 		if (includeFilters.IsEmpty)
 			return elementsSortedByRelativePath.ConvertAll(e => new ElementState<T> {Element = e});
@@ -108,7 +144,7 @@ internal class Filter : IFilter
 
 					// we check if the child entry starts with the directory including the separator, if so we include the directory
 					string childRelativePath = getRelativePathFunc(childElement);
-					if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.InvariantCulture))
+					if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.Ordinal))
 						break;
 
 					i = c;
@@ -135,7 +171,7 @@ internal class Filter : IFilter
 			}
 		}
 
-		return filteredElementStates.OrderBy(e => e.Key).Select(kv => kv.Value).ToList();
+		return filteredElementStates.OrderBy(e => e.Key, pathComparer).Select(kv => kv.Value).ToList();
 	}
 
 	private static void ProcessExcludes<T>(char pathSeparator, Func<T, string> getRelativePathFunc,
@@ -169,7 +205,7 @@ internal class Filter : IFilter
 
 				// we check if the child entry starts with the directory including the separator, if so we include the directory
 				string childRelativePath = getRelativePathFunc(childElement);
-				if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.InvariantCulture))
+				if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.Ordinal))
 					break;
 
 				includedElementsSortedByRelativePath.RemoveAt(c);
@@ -190,7 +226,7 @@ internal class Filter : IFilter
 			string directoryWithSeparator = getRelativePathFunc(state.Element) + pathSeparator;
 
 			// we check if the next entry starts with the directory including the separator, if so we include the directory
-			if (i + 1 < includedElementsSortedByRelativePath.Count && getRelativePathFunc(includedElementsSortedByRelativePath[i + 1].Element).StartsWith(directoryWithSeparator, StringComparison.InvariantCulture))
+			if (i + 1 < includedElementsSortedByRelativePath.Count && getRelativePathFunc(includedElementsSortedByRelativePath[i + 1].Element).StartsWith(directoryWithSeparator, StringComparison.Ordinal))
 				continue;
 
 			includedElementsSortedByRelativePath.RemoveAt(i);
