@@ -188,8 +188,9 @@ internal class ArchiveUnpackerV1 : Unpacker
 			if (!options.ShowProgress)
 				return;
 
-			Interlocked.Increment(ref filesProcessed);
-			unpackProgress.Report(filesProcessed);
+			int current = Interlocked.Increment(ref filesProcessed);
+			if (ProgressThrottle.ShouldReport(current, allFileEntries.Count))
+				unpackProgress.Report(current);
 		});
 	}
 
