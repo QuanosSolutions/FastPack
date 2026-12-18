@@ -42,6 +42,7 @@
     <InternalsVisibleTo Include="FastPack.Linux.Tests" />
     <InternalsVisibleTo Include="FastPack.OSX.Tests" />
     <InternalsVisibleTo Include="FastPack.TestFramework" />
+    <InternalsVisibleTo Include="FastPack.Benchmarks" />
     <InternalsVisibleTo Include="DynamicProxyGenAssembly2" />
   </ItemGroup>
   <ItemGroup>

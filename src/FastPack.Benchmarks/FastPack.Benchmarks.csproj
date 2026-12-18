@@ -16,4 +16,8 @@
     <PackageReference Include="System.Data.HashFunction.xxHash" />
   </ItemGroup>
 
+  <ItemGroup>
+    <ProjectReference Include="..\FastPack.Lib\FastPack.Lib.csproj" />
+  </ItemGroup>
+
 </Project>
