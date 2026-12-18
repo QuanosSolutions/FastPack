@@ -20,7 +20,7 @@ public class ArchiveUnpackerFactory : IArchiveUnpackerFactory
 	{
 		byte[] signatureBuffer = new byte[Constants.FastpackFileDataIndex];
 
-		if (await stream.ReadAsync(signatureBuffer, 0, signatureBuffer.Length) != signatureBuffer.Length)
+		if (await stream.ReadAtLeastAsync(signatureBuffer, signatureBuffer.Length, throwOnEndOfStream: false) != signatureBuffer.Length)
 			throw new NotSupportedException($"Stream does not contain valid FastPack data.");
 			
 		stream.Seek(0, SeekOrigin.Begin);
