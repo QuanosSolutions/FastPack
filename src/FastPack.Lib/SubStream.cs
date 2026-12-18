@@ -1,5 +1,7 @@
 ﻿using System;
 using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace FastPack.Lib;
 
@@ -10,7 +12,7 @@ internal class SubStream : Stream
 	private long EndPositionInParentStream { get; }
 	private Stream ParentStream { get; }
 	private bool IsDisposed { get; set; }
-		
+
 	public SubStream(Stream parentStream, long startPosition, long maxLength)
 	{
 		StartPositionInParentStream = startPosition;
@@ -60,19 +62,52 @@ internal class SubStream : Stream
 
 	public override int Read(byte[] buffer, int offset, int count)
 	{
+		ValidateBufferArguments(buffer, offset, count);
+		return Read(buffer.AsSpan(offset, count));
+	}
+
+	public override int Read(Span<byte> buffer)
+	{
+		int count = PrepareRead(buffer.Length);
+		if (count == 0)
+			return 0;
+
+		int readBytes = ParentStream.Read(buffer[..count]);
+		PositionInParentStream += readBytes;
+		return readBytes;
+	}
+
+	public override Task<int> ReadAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken)
+	{
+		ValidateBufferArguments(buffer, offset, count);
+		return ReadAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+	}
+
+	// Without this override the Stream base implementation is used, which runs the synchronous Read on the
+	// thread pool (serialized by a semaphore) for every read of the DeflateStream instead of reading asynchronously.
+	public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+	{
+		int count = PrepareRead(buffer.Length);
+		if (count == 0)
+			return 0;
+
+		int readBytes = await ParentStream.ReadAsync(buffer[..count], cancellationToken).ConfigureAwait(false);
+		PositionInParentStream += readBytes;
+		return readBytes;
+	}
+
+	/// <summary>
+	/// Validates the state, positions the parent stream and returns the number of bytes that may be read.
+	/// </summary>
+	private int PrepareRead(int requestedCount)
+	{
 		ThrowIfDisposed();
 		ThrowIfCantRead();
 
 		if (ParentStream.Position != PositionInParentStream)
 			ParentStream.Seek(PositionInParentStream, SeekOrigin.Begin);
 
-		if (PositionInParentStream +  count > EndPositionInParentStream)
-			count = (int) (EndPositionInParentStream - PositionInParentStream);
-
-		int readBytes = ParentStream.Read(buffer, offset, count);
-		PositionInParentStream += readBytes;
-
-		return readBytes;
+		return (int)Math.Min(requestedCount, EndPositionInParentStream - PositionInParentStream);
 	}
 
 	public override long Seek(long offset, SeekOrigin origin)
