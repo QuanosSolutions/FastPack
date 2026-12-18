@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using FastPack.Lib.Compression;
 using FastPack.Lib.Logging;
 using FastPack.Lib.ManifestManagement;
@@ -227,6 +228,17 @@ internal class ArchiveUnpackerV1 : Unpacker
 									await fileStream.WriteAsync(memory);
 								}
 							}));
+
+			// The metadata is set on the open handles after all data is flushed. Setting it before the flush lets the
+			// final write update the last write time again, and setting it by path after closing the files reopens
+			// every file, which is much slower on Windows.
+			int index = 0;
+			foreach (var entry in manifestEntry.FileSystemEntries)
+			{
+				FileStream fileStream = fileStreams[index++];
+				await fileStream.FlushAsync();
+				SetMetadata(manifest, fileStream.SafeFileHandle, entry, options);
+			}
 		}
 		finally
 		{
@@ -234,14 +246,6 @@ internal class ArchiveUnpackerV1 : Unpacker
 			{
 				await fileStream.DisposeAsync();
 			}
-		}
-
-		// The metadata must be set after the streams are closed. Otherwise the final flush on dispose updates
-		// the last write time again.
-		foreach (var entry in manifestEntry.FileSystemEntries)
-		{
-			string path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-			SetMetadata(manifest, path, entry, options);
 		}
 	}
 
@@ -252,7 +256,11 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
 		await using (FileStream fileStream = new(firstTargetFile, FileMode.Create, FileAccess.Write, FileShare.None, Constants.BufferSize, Constants.OpenFileStreamsAsync))
+		{
 			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
+			await fileStream.FlushAsync();
+			SetMetadata(manifest, fileStream.SafeFileHandle, firstEntry, options);
+		}
 
 		foreach (ManifestFileSystemEntry entry in manifestEntry.FileSystemEntries.Skip(1))
 		{
@@ -260,7 +268,6 @@ internal class ArchiveUnpackerV1 : Unpacker
 			File.Copy(firstTargetFile, nextTargetFile, true);
 			SetMetadata(manifest, nextTargetFile, entry, options);
 		}
-		SetMetadata(manifest, firstTargetFile, firstEntry, options);
 	}
 
 	private async Task ShowProgress(int current, int total, string prefixText)
@@ -281,17 +288,32 @@ internal class ArchiveUnpackerV1 : Unpacker
 		SetPermissionsOnUnixSystems(manifest, targetFile, manifestFileSystemEntry, options);
 	}
 
+	private void SetMetadata(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		if (options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
+		{
+			File.SetLastWriteTimeUtc(targetFileHandle, manifestFileSystemEntry.LastWriteDateUtc!.Value);
+			File.SetLastAccessTimeUtc(targetFileHandle, manifestFileSystemEntry.LastAccessDateUtc!.Value);
+			File.SetCreationTimeUtc(targetFileHandle, manifestFileSystemEntry.CreationDateUtc!.Value);
+		}
+
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFileHandle, manifestFileSystemEntry.FilePermissions!.Value);
+	}
+
 	[ExcludeFromCodeCoverage]
 	private void SetPermissionsOnUnixSystems(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (!options.RestorePermissions ||
-		    !manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) ||
-		    OperatingSystem.IsWindows())
-			return;
-		if (manifestFileSystemEntry.FilePermissions.HasValue)
-		{
-			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions.Value);
-		}
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions!.Value);
+	}
+
+	[ExcludeFromCodeCoverage]
+	private static bool ShouldSetPermissionsOnUnixSystems(Manifest manifest, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		return options.RestorePermissions &&
+		       manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) &&
+		       manifestFileSystemEntry.FilePermissions.HasValue;
 	}
 
 	private async Task ReadFromDataStream(string inputFile, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
