@@ -142,11 +142,7 @@ public class RoundTripCharacterizationTests
 		string archive = await Pack(source, testContext.TestRootDirectoryPath, compressionAlgorithm, parallelism: parallelism);
 		await Unpack(archive, target, cow, parallelism);
 
-		// Known issue (also on main before any performance change): without copy-on-write optimization the
-		// metadata is set while the target streams are still open, so the final flush on dispose overwrites
-		// the last write time of files that are not written completely unbuffered. Therefore the timestamps
-		// are only verified for the copy-on-write path here.
-		AssertTreeEquals(target, files, cow == OptimizeForCopyOnWriteFilesystem.On);
+		AssertTreeEquals(target, files, true);
 	}
 
 	[Test]

@@ -227,12 +227,6 @@ internal class ArchiveUnpackerV1 : Unpacker
 									await fileStream.WriteAsync(memory);
 								}
 							}));
-
-			foreach (var entry in manifestEntry.FileSystemEntries)
-			{
-				string path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-				SetMetadata(manifest, path, entry, options);
-			}
 		}
 		finally
 		{
@@ -240,6 +234,14 @@ internal class ArchiveUnpackerV1 : Unpacker
 			{
 				await fileStream.DisposeAsync();
 			}
+		}
+
+		// The metadata must be set after the streams are closed. Otherwise the final flush on dispose updates
+		// the last write time again.
+		foreach (var entry in manifestEntry.FileSystemEntries)
+		{
+			string path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
+			SetMetadata(manifest, path, entry, options);
 		}
 	}
 
