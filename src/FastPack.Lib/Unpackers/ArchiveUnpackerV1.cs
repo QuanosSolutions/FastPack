@@ -170,6 +170,10 @@ internal class ArchiveUnpackerV1 : Unpacker
 		// late keeps one core busy at the end while all other cores are idle.
 		List<ManifestEntry> allFileEntries = manifestEntries.Where(x => x.Type == EntryType.File).OrderByDescending(x => x.OriginalSize).ToList();
 		
+		// All entries read from one shared handle at absolute offsets instead of opening the archive once per entry.
+		using SafeFileHandle archiveHandle = File.OpenHandle(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read,
+				Constants.OpenFileStreamsAsync ? FileOptions.Asynchronous : FileOptions.None);
+
 		int filesProcessed = 0;
 		IProgress<int> unpackProgress = new Progress<int>(current => ShowProgress(current, allFileEntries.Count, "Unpack progress: ").Wait());
 
@@ -177,9 +181,9 @@ internal class ArchiveUnpackerV1 : Unpacker
 				MaxDegreeOfParallelism = options.MaxDegreeOfParallelism.Value
 		}, async (fileEntry, _) => {
 			if (isCopyOnWriteEnabled)
-				await DecompressManifestEntryCow(options, fileEntry, manifest, inputFile, fileCompressor);
+				await DecompressManifestEntryCow(options, fileEntry, manifest, archiveHandle, fileCompressor);
 			else
-				await DecompressManifestEntry(options, fileEntry, manifest, inputFile, fileCompressor);
+				await DecompressManifestEntry(options, fileEntry, manifest, archiveHandle, fileCompressor);
 
 			if (!options.ShowProgress)
 				return;
@@ -228,13 +232,13 @@ internal class ArchiveUnpackerV1 : Unpacker
 	}
 	
 	private async Task DecompressManifestEntry(UnpackOptions options, ManifestEntry manifestEntry, Manifest manifest,
-			string inputFile, IFileCompressor fileCompressor)
+			SafeFileHandle archiveHandle, IFileCompressor fileCompressor)
 	{
 		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options, manifestEntry.OriginalSize);
 		try
 		{
 			const int decompressionChunkSize = 2 * 1024 * 1024;
-			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream =>
+			await ReadFromDataStream(archiveHandle, manifestEntry, async decompressionStream =>
 					await fileCompressor.DecompressFileChunked(decompressionStream, decompressionChunkSize,
 							async (memory) => {
 								foreach (var fileStream in fileStreams)
@@ -264,7 +268,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 	}
 
 	private async Task DecompressManifestEntryCow(UnpackOptions options, ManifestEntry manifestEntry, Manifest manifest,
-			string inputFile, IFileCompressor fileCompressor)
+			SafeFileHandle archiveHandle, IFileCompressor fileCompressor)
 	{
 		ManifestFileSystemEntry firstEntry = manifestEntry.FileSystemEntries.First();
 		bool hasDuplicates = manifestEntry.FileSystemEntries.Count > 1;
@@ -272,7 +276,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
 		await using (FileStream fileStream = new(firstTargetFile, CreateTargetFileStreamOptions(manifestEntry.OriginalSize, Constants.OpenFileStreamsAsync)))
 		{
-			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
+			await ReadFromDataStream(archiveHandle, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
 			if (!hasDuplicates)
 			{
 				await fileStream.FlushAsync();
@@ -352,12 +356,12 @@ internal class ArchiveUnpackerV1 : Unpacker
 		       manifestFileSystemEntry.FilePermissions.HasValue;
 	}
 
-	private async Task ReadFromDataStream(string inputFile, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
+	private static async Task ReadFromDataStream(SafeFileHandle archiveHandle, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
 	{
 		// The decompressor reads in small (8 KiB) blocks. A buffer that holds the whole entry (up to 1 MiB) reduces the number of file system reads.
-		await using Stream fileStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.GetBufferSize(manifestEntry.DataSize), Constants.OpenFileStreamsAsync);
-		await using SubStream archiveSubStream = new(fileStream, manifestEntry.DataIndex, manifestEntry.DataSize);
-		await readFromStreamAction(archiveSubStream);
+		await using FileRegionStream archiveRegionStream = new(archiveHandle, manifestEntry.DataIndex, manifestEntry.DataSize);
+		await using BufferedStream bufferedStream = new(archiveRegionStream, Constants.GetBufferSize(manifestEntry.DataSize));
+		await readFromStreamAction(bufferedStream);
 	}
 
 	private static bool IsCopyOnWriteEnabled(UnpackOptions options)
