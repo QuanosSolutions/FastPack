@@ -152,10 +152,8 @@ public class PackAction : IAction
 					Interlocked.Increment(ref filesProcessed);
 					fileProgress.Report(filesProcessed);
 				},
-				(items, current) => {
-					long currentSize = items.Sum(x => x.OriginalSize);
-					return currentSize + current.OriginalSize <= Options.MaxMemory;
-				},
+				source => source.OriginalSize,
+				Options.MaxMemory!.Value,
 				source => source.Hash.ToIEnumerable(),
 				produced => produced.Hash,
 				Options.MaxDegreeOfParallelism!.Value,

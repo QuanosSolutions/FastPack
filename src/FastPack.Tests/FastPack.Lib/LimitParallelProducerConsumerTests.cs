@@ -39,12 +39,8 @@ public class LimitParallelProducerConsumerTests
 				// Console.WriteLine($"Consume: {i.Value}");
 				sum += i.Value;
 			},
-			(items, current) =>
-			{
-				int size = items.Sum(x => x.Size);
-				// Console.WriteLine(size);
-				return size + current.Size <= limit;
-			},
+			item => item.Size,
+			limit,
 			source => source.Value.ToIEnumerable(),
 			produced => produced.Value,
 			Environment.ProcessorCount,
@@ -77,12 +73,8 @@ public class LimitParallelProducerConsumerTests
 				// Console.WriteLine($"Consume: {i.Value}");
 				Interlocked.Add(ref sum, i.Value);
 			},
-			(items, current) =>
-			{
-				int size = items.Sum(x => x.Size);
-				// Console.WriteLine(size);
-				return size + current.Size <= limit;
-			},
+			item => item.Size,
+			limit,
 			source => source.Value.ToIEnumerable(),
 			produced => produced.Value,
 			1,
@@ -121,7 +113,8 @@ public class LimitParallelProducerConsumerTests
 				consumed.Add(i.Value);
 				Interlocked.Add(ref inFlightSize, -i.Size);
 			},
-			(inProduction, current) => inProduction.Sum(x => x.Size) + current.Size <= limit,
+			item => item.Size,
+			limit,
 			source => source.Value.ToIEnumerable(),
 			produced => produced.Value,
 			Environment.ProcessorCount,
