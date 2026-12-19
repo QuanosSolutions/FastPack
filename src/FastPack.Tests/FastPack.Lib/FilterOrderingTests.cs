@@ -43,7 +43,7 @@ internal class FilterOrderingTests
 
 			List<string> result = new Filter().Apply(Elements, options, '/', e => e.Path, e => e.IsDirectory).Select(e => e.Path).ToList();
 
-			result.Should().BeEquivalentTo("dir1", "dir1/a.txt", "dir1/z.txt", "dir1/sub", "dir1/sub/d.txt");
+			result.Should().Equal("dir1", "dir1/a.txt", "dir1/sub", "dir1/sub/d.txt", "dir1/z.txt");
 		}
 		finally
 		{
@@ -65,7 +65,7 @@ internal class FilterOrderingTests
 
 			List<string> result = new Filter().Apply(Elements, options, '/', e => e.Path, e => e.IsDirectory).Select(e => e.Path).ToList();
 
-			result.Should().BeEquivalentTo("dir1-x", "dir1-x/b.txt", "dir1.x", "dir1.x/c.txt", "Dir2", "Dir2/e.txt", "dir10", "dir10/f.txt");
+			result.Should().Equal("Dir2", "Dir2/e.txt", "dir1-x", "dir1-x/b.txt", "dir1.x", "dir1.x/c.txt", "dir10", "dir10/f.txt");
 		}
 		finally
 		{
