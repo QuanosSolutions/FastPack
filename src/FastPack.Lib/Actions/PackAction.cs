@@ -137,7 +137,18 @@ public class PackAction : IAction
 			// process parallel entries
 			await LimitParallelProducerConsumer.ProcessData(parallelFileEntries,
 				async manifestEntry => {
-					manifestEntry.CompressedStream = await compressor.CompressFile(Options.InputDirectoryPath, manifestEntry.FileSystemEntries.First().RelativePath, compressionLevel);
+					// The compressed data is kept in pooled chunks until it is written, so packing does not allocate a growing array for every file.
+					PooledMemoryStream compressedStream = new(manifestEntry.OriginalSize);
+					try
+					{
+						await compressor.CompressFile(Options.InputDirectoryPath, manifestEntry.FileSystemEntries.First().RelativePath, compressionLevel, compressedStream);
+					}
+					catch
+					{
+						await compressedStream.DisposeAsync();
+						throw;
+					}
+					manifestEntry.CompressedStream = compressedStream;
 					return manifestEntry.ToIEnumerable();
 				},
 				async manifestEntry => {
@@ -146,6 +157,7 @@ public class PackAction : IAction
 					await archiveFileWriter.WriteFileData(stream, manifestEntry, async outputStream => await manifestEntry.CompressedStream.CopyToAsync(outputStream));
 
 						// free memory
+					await manifestEntry.CompressedStream.DisposeAsync();
 					manifestEntry.CompressedStream = null;
 					if (!Options.ShowProgress)
 						return;
