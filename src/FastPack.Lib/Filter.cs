@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Text;
 using FastPack.Lib.Matching;
 using FastPack.Lib.Options;
 
@@ -9,9 +8,11 @@ namespace FastPack.Lib;
 
 internal class Filter : IFilter
 {
-	private class ElementState<T>
+	private record ElementState<T>
 	{
 		public T Element { get; init; }
+		public string RelativePath { get; init; }
+		public bool IsDirectory { get; init; }
 		public bool RemoveIfChildrenMissing { get; init; }
 	}
 
@@ -101,72 +102,67 @@ internal class Filter : IFilter
 		ITextMatchProvider textMatchProvider = TextMatchProviderFactory.GetProvider(options.FilterType);
 		PatternMatcher includeFilters = new(textMatchProvider.NormalizePathFilters(options.IncludeFilters, pathSeparator), textMatchProvider, !options.FilterCaseInsensitive);
 		PatternMatcher excludeFilters = new(textMatchProvider.NormalizePathFilters(options.ExcludeFilters, pathSeparator), textMatchProvider, !options.FilterCaseInsensitive);
-		
-		List<ElementState<T>> includedElementsSortedByRelativePath = ProcessIncludes(elements, pathSeparator, getRelativePathFunc, isDirectoryFunc, includeFilters);
-		ProcessExcludes(pathSeparator, getRelativePathFunc, isDirectoryFunc, excludeFilters, includedElementsSortedByRelativePath);
-		RemoveOrphanedDirectories(pathSeparator, getRelativePathFunc, includedElementsSortedByRelativePath);
 
-		return includedElementsSortedByRelativePath.ConvertAll(e => e.Element);
+		// The relative path of an element is needed in every step, and getting it can be expensive (e.g. Path.GetRelativePath
+		// when packing), so it is determined only once per element.
+		PathComparer pathComparer = new(pathSeparator);
+		List<ElementState<T>> elementsSortedByRelativePath = elements
+			.Select(e => new ElementState<T> { Element = e, RelativePath = getRelativePathFunc(e), IsDirectory = isDirectoryFunc(e) })
+			.OrderBy(e => e.RelativePath, pathComparer)
+			.ToList();
+
+		List<ElementState<T>> includedElements = ProcessIncludes(elementsSortedByRelativePath, pathSeparator, pathComparer, includeFilters);
+		List<ElementState<T>> remainingElements = ProcessExcludes(includedElements, pathSeparator, excludeFilters);
+		remainingElements = RemoveOrphanedDirectories(remainingElements, pathSeparator);
+
+		return remainingElements.ConvertAll(e => e.Element);
 	}
 
-	private static List<ElementState<T>> ProcessIncludes<T>(IEnumerable<T> elements, char pathSeparator, Func<T, string> getRelativePathFunc, Func<T, bool> isDirectoryFunc, PatternMatcher includeFilters)
+	private static List<ElementState<T>> ProcessIncludes<T>(List<ElementState<T>> elementsSortedByRelativePath, char pathSeparator, PathComparer pathComparer, PatternMatcher includeFilters)
 	{
-		PathComparer pathComparer = new(pathSeparator);
-		List<T> elementsSortedByRelativePath = elements.OrderBy(getRelativePathFunc, pathComparer).ToList();
-
 		if (includeFilters.IsEmpty)
-			return elementsSortedByRelativePath.ConvertAll(e => new ElementState<T> {Element = e});
+			return elementsSortedByRelativePath;
 
-		Dictionary<string, T> pathToElementMap = new();
+		Dictionary<string, ElementState<T>> pathToElementMap = new();
 		Dictionary<string, ElementState<T>> filteredElementStates = new();
 
 		for (int i = 0; i <= elementsSortedByRelativePath.Count - 1; i++)
 		{
-			T element = elementsSortedByRelativePath[i];
-			string relativePath = getRelativePathFunc(element);
-			pathToElementMap[relativePath] = element;
+			ElementState<T> state = elementsSortedByRelativePath[i];
+			string relativePath = state.RelativePath;
+			pathToElementMap[relativePath] = state;
 
 			bool included = includeFilters.IsMatch(relativePath);
 
 			if (!included)
 				continue;
 
-			filteredElementStates[relativePath] = new ElementState<T> {Element = element};
+			filteredElementStates[relativePath] = state;
 
-			if (isDirectoryFunc(element))
+			if (state.IsDirectory)
 			{
-				string directoryWithSeparator = relativePath + pathSeparator;
-
 				// find all children and add them
 				for (int c = i + 1; c <= elementsSortedByRelativePath.Count - 1; c++)
 				{
-					T childElement = elementsSortedByRelativePath[c];
+					ElementState<T> childState = elementsSortedByRelativePath[c];
 
-					// we check if the child entry starts with the directory including the separator, if so we include the directory
-					string childRelativePath = getRelativePathFunc(childElement);
-					if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.Ordinal))
+					// the children directly follow the directory in the sorted list
+					if (!IsDescendant(childState.RelativePath, relativePath, pathSeparator))
 						break;
 
 					i = c;
-					filteredElementStates[childRelativePath] = new ElementState<T> {Element = childElement};
+					filteredElementStates[childState.RelativePath] = childState;
 				}
 			}
 			else
 			{
 				// check if include filter applies to any parent folder, if so add the parent directory to the filtered elements
-
-				StringBuilder includePathBuilder = new();
-				foreach (string segment in relativePath.Split(pathSeparator)[..^1])
+				for (int separatorIndex = relativePath.IndexOf(pathSeparator); separatorIndex >= 0; separatorIndex = relativePath.IndexOf(pathSeparator, separatorIndex + 1))
 				{
-					if (includePathBuilder.Length > 0)
-						includePathBuilder.Append(pathSeparator);
-
-					includePathBuilder.Append(segment);
-
-					string segmentPath = includePathBuilder.ToString();
+					string segmentPath = relativePath[..separatorIndex];
 
 					if (!filteredElementStates.ContainsKey(segmentPath))
-						filteredElementStates[segmentPath] = new ElementState<T> {Element = pathToElementMap[segmentPath], RemoveIfChildrenMissing = true};
+						filteredElementStates[segmentPath] = pathToElementMap[segmentPath] with { RemoveIfChildrenMissing = true };
 				}
 			}
 		}
@@ -174,62 +170,68 @@ internal class Filter : IFilter
 		return filteredElementStates.OrderBy(e => e.Key, pathComparer).Select(kv => kv.Value).ToList();
 	}
 
-	private static void ProcessExcludes<T>(char pathSeparator, Func<T, string> getRelativePathFunc,
-		Func<T, bool> isDirectoryFunc, PatternMatcher excludeFilters, List<ElementState<T>> includedElementsSortedByRelativePath)
+	// Both of the following steps copy the remaining elements into a new list instead of removing elements from the
+	// given one. Removing an element shifts all elements behind it, which makes removing many elements quadratic.
+
+	private static List<ElementState<T>> ProcessExcludes<T>(List<ElementState<T>> includedElementsSortedByRelativePath, char pathSeparator, PatternMatcher excludeFilters)
 	{
 		if (excludeFilters.IsEmpty)
-			return;
+			return includedElementsSortedByRelativePath;
 
-		for (int i = 0; i <= includedElementsSortedByRelativePath.Count - 1; i++)
+		List<ElementState<T>> remainingElements = new(includedElementsSortedByRelativePath.Count);
+		for (int i = 0; i < includedElementsSortedByRelativePath.Count; i++)
 		{
-			T element = includedElementsSortedByRelativePath[i].Element;
-			string relativePath = getRelativePathFunc(element);
+			ElementState<T> state = includedElementsSortedByRelativePath[i];
 
-			bool excluded = excludeFilters.IsMatch(relativePath);
-
-			if (!excluded)
-				continue;
-
-			includedElementsSortedByRelativePath.RemoveAt(i);
-			i--;
-
-			if (!isDirectoryFunc(element))
-				continue;
-
-			string directoryWithSeparator = relativePath + pathSeparator;
-
-			// find all children and remove them
-			for (int c = i + 1; c <= includedElementsSortedByRelativePath.Count - 1; c++)
+			if (!excludeFilters.IsMatch(state.RelativePath))
 			{
-				T childElement = includedElementsSortedByRelativePath[c].Element;
-
-				// we check if the child entry starts with the directory including the separator, if so we include the directory
-				string childRelativePath = getRelativePathFunc(childElement);
-				if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.Ordinal))
-					break;
-
-				includedElementsSortedByRelativePath.RemoveAt(c);
-				c--;
+				remainingElements.Add(state);
+				continue;
 			}
+
+			if (!state.IsDirectory)
+				continue;
+
+			// skip all children of the excluded directory, which directly follow it in the sorted list
+			while (i + 1 < includedElementsSortedByRelativePath.Count && IsDescendant(includedElementsSortedByRelativePath[i + 1].RelativePath, state.RelativePath, pathSeparator))
+				i++;
 		}
+
+		return remainingElements;
 	}
 
-	private static void RemoveOrphanedDirectories<T>(char pathSeparator, Func<T, string> getRelativePathFunc, List<ElementState<T>> includedElementsSortedByRelativePath)
+	private static List<ElementState<T>> RemoveOrphanedDirectories<T>(List<ElementState<T>> includedElementsSortedByRelativePath, char pathSeparator)
 	{
-		// handle directories that were included only because of their children. If no children are left, they have to be removed
+		// Handle directories that were included only because of their children. If no children are left, they have to be removed.
+		// The elements are processed from the end, so that a directory is checked against the element that remains
+		// behind it after the removal of its orphaned subdirectories.
+		List<ElementState<T>> remainingElementsInReverseOrder = new(includedElementsSortedByRelativePath.Count);
 		for (int i = includedElementsSortedByRelativePath.Count - 1; i >= 0; i--)
 		{
 			ElementState<T> state = includedElementsSortedByRelativePath[i];
-			if (!state.RemoveIfChildrenMissing)
-				continue;
+			if (state.RemoveIfChildrenMissing)
+			{
+				// the directory stays if the next remaining entry is one of its descendants
+				bool hasChildren = remainingElementsInReverseOrder.Count > 0 && IsDescendant(remainingElementsInReverseOrder[^1].RelativePath, state.RelativePath, pathSeparator);
+				if (!hasChildren)
+					continue;
+			}
 
-			string directoryWithSeparator = getRelativePathFunc(state.Element) + pathSeparator;
-
-			// we check if the next entry starts with the directory including the separator, if so we include the directory
-			if (i + 1 < includedElementsSortedByRelativePath.Count && getRelativePathFunc(includedElementsSortedByRelativePath[i + 1].Element).StartsWith(directoryWithSeparator, StringComparison.Ordinal))
-				continue;
-
-			includedElementsSortedByRelativePath.RemoveAt(i);
+			remainingElementsInReverseOrder.Add(state);
 		}
+
+		remainingElementsInReverseOrder.Reverse();
+		return remainingElementsInReverseOrder;
+	}
+
+	/// <summary>
+	/// Returns whether <paramref name="path"/> starts with <paramref name="directoryPath"/> followed by the separator,
+	/// without building the directory path with the separator.
+	/// </summary>
+	private static bool IsDescendant(string path, string directoryPath, char pathSeparator)
+	{
+		return path.Length > directoryPath.Length &&
+		       path[directoryPath.Length] == pathSeparator &&
+		       path.StartsWith(directoryPath, StringComparison.Ordinal);
 	}
 }

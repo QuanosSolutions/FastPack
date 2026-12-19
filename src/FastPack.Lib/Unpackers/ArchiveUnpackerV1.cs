@@ -330,14 +330,14 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private void SetMetadata(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (ShouldRestoreDates(manifest, options))
-		{
-			File.SetLastWriteTimeUtc(targetFile, manifestFileSystemEntry.LastWriteDateUtc!.Value);
-			File.SetLastAccessTimeUtc(targetFile, manifestFileSystemEntry.LastAccessDateUtc!.Value);
-			File.SetCreationTimeUtc(targetFile, manifestFileSystemEntry.CreationDateUtc!.Value);
-		}
+		if (!ShouldRestoreDates(manifest, options) && (OperatingSystem.IsWindows() || !ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options)))
+			return;
 
-		SetPermissionsOnUnixSystems(manifest, targetFile, manifestFileSystemEntry, options);
+		// Each of the methods that take a path opens the file again. With one handle the file is opened only once.
+		// Unlike those methods, the handle needs write access, so the file must be writable. It is: the duplicates are
+		// copies of the first file, and the restored mode of the first file is only set after the copies.
+		using SafeFileHandle targetFileHandle = File.OpenHandle(targetFile, FileMode.Open, FileAccess.Write);
+		SetMetadata(manifest, targetFileHandle, manifestFileSystemEntry, options);
 	}
 
 	private void SetMetadata(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
@@ -355,13 +355,6 @@ internal class ArchiveUnpackerV1 : Unpacker
 	private static bool ShouldRestoreDates(Manifest manifest, UnpackOptions options)
 	{
 		return options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates);
-	}
-
-	[ExcludeFromCodeCoverage]
-	private void SetPermissionsOnUnixSystems(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
-	{
-		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
-			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions!.Value);
 	}
 
 	[ExcludeFromCodeCoverage]

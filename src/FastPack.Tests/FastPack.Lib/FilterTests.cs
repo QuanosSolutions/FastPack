@@ -449,6 +449,79 @@ public class FilterTests
 			},
 			TestName = "Single_Deep_File_Exclude"
 		};
+
+		yield return new FilterTestCaseData {
+			Options = new() {
+				FilterCaseInsensitive = true,
+				FilterType = TextMatchProviderType.Glob,
+				IncludeFilters = { "**/*.exe" },
+				ExcludeFilters = { "Dir1/Dir2/**" },
+			},
+			Input = new FilterFileSystemRecord[] {
+				"Dir1/",
+				"Dir1/Dir2/",
+				"Dir1/Dir2/file1.exe",
+				"Dir1/Dir3/",
+				"Dir1/Dir3/Dir4/",
+				"Dir1/Dir3/Dir4/file2.exe",
+				"Dir1/Dir3/file3.txt",
+				"Dir5/",
+				"Dir5/Dir6/",
+				"Dir5/Dir6/file4.exe",
+			},
+			ExpectedOutput = new FilterFileSystemRecord[] {
+				"Dir1/",
+				"Dir1/Dir3/",
+				"Dir1/Dir3/Dir4/",
+				"Dir1/Dir3/Dir4/file2.exe",
+				"Dir5/",
+				"Dir5/Dir6/",
+				"Dir5/Dir6/file4.exe",
+			},
+			TestName = "Deep_File_Include_With_Exclude_Removes_Only_Orphaned_Directories"
+		};
+
+		yield return new FilterTestCaseData {
+			Options = new() {
+				FilterCaseInsensitive = true,
+				FilterType = TextMatchProviderType.Glob,
+				IncludeFilters = { "**/*.exe" },
+				ExcludeFilters = { "**/*.exe" },
+			},
+			Input = new FilterFileSystemRecord[] {
+				"Dir1/",
+				"Dir1/Dir2/",
+				"Dir1/Dir2/Dir3/",
+				"Dir1/Dir2/Dir3/file1.exe",
+				"Dir1/Dir2/Dir3/file2.exe",
+			},
+			ExpectedOutput = new FilterFileSystemRecord[] { },
+			TestName = "Deep_File_Include_With_Same_Exclude_Removes_All_Nested_Orphaned_Directories"
+		};
+
+		yield return new FilterTestCaseData {
+			Options = new() {
+				FilterCaseInsensitive = true,
+				FilterType = TextMatchProviderType.Glob,
+				ExcludeFilters = { "Dir1", "Dir2/file2.txt" },
+			},
+			Input = new FilterFileSystemRecord[] {
+				"Dir1/",
+				"Dir1/Dir3/",
+				"Dir1/Dir3/file1.txt",
+				"Dir1/file2.txt",
+				"Dir2/",
+				"Dir2/file2.txt",
+				"Dir2/file3.txt",
+				"file4.txt",
+			},
+			ExpectedOutput = new FilterFileSystemRecord[] {
+				"Dir2/",
+				"Dir2/file3.txt",
+				"file4.txt",
+			},
+			TestName = "Dir_Exclude_Removes_All_Descendants_And_Keeps_Following_Elements"
+		};
 	}
 
 	private List<FilterFileSystemRecord> Filter(IEnumerable<FilterFileSystemRecord> element, IFilterOptions options, ITextMatchProviderFactory textMatchProviderFactory)

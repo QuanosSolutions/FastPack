@@ -28,24 +28,15 @@ public abstract class Unpacker : IUnpacker
 		const string directoryGroupHash = "Directories";
 		Dictionary<string, HashSet<string>> remainingHashesToPathsMapping = remainingEntriesWithGroups.GroupBy(e => e.Group.Hash).ToDictionary(g => g.Key ?? directoryGroupHash, g => new HashSet<string>(g.Select(g => g.FileSystemEntry.RelativePath)));
 
-		for (int i = entries.Count - 1; i >= 0; i--)
-		{
-			ManifestEntry manifestEntry = entries[i];
-				
+		// RemoveAll moves every remaining element only once. Removing the elements one by one shifts all elements behind
+		// each of them, which is quadratic when many entries are filtered out.
+		entries.RemoveAll(manifestEntry => {
 			if (!remainingHashesToPathsMapping.TryGetValue(manifestEntry.Hash ?? directoryGroupHash, out HashSet<string> paths))
-			{
-				entries.RemoveAt(i);
-				continue;
-			}
+				return true;
 
-			for (int j = manifestEntry.FileSystemEntries.Count-1; j >= 0; j--)
-			{
-				string relativePath = manifestEntry.FileSystemEntries[j].RelativePath;
-
-				if (!paths.Contains(relativePath))
-					manifestEntry.FileSystemEntries.RemoveAt(j);
-			}
-		}
+			manifestEntry.FileSystemEntries.RemoveAll(fileSystemEntry => !paths.Contains(fileSystemEntry.RelativePath));
+			return false;
+		});
 	}
 
 	public abstract Task<Manifest> GetManifestFromStream(Stream inputStream);
