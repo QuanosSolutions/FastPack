@@ -334,6 +334,8 @@ internal class ArchiveUnpackerV1 : Unpacker
 			return;
 
 		// Each of the methods that take a path opens the file again. With one handle the file is opened only once.
+		// Unlike those methods, the handle needs write access, so the file must be writable. It is: the duplicates are
+		// copies of the first file, and the restored mode of the first file is only set after the copies.
 		using SafeFileHandle targetFileHandle = File.OpenHandle(targetFile, FileMode.Open, FileAccess.Write);
 		SetMetadata(manifest, targetFileHandle, manifestFileSystemEntry, options);
 	}
