@@ -253,14 +253,21 @@ internal class ArchiveUnpackerV1 : Unpacker
 			string inputFile, IFileCompressor fileCompressor)
 	{
 		ManifestFileSystemEntry firstEntry = manifestEntry.FileSystemEntries.First();
+		bool hasDuplicates = manifestEntry.FileSystemEntries.Count > 1;
 
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
 		await using (FileStream fileStream = new(firstTargetFile, FileMode.Create, FileAccess.Write, FileShare.None, Constants.BufferSize, Constants.OpenFileStreamsAsync))
 		{
 			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
-			await fileStream.FlushAsync();
-			SetMetadata(manifest, fileStream.SafeFileHandle, firstEntry, options);
+			if (!hasDuplicates)
+			{
+				await fileStream.FlushAsync();
+				SetMetadata(manifest, fileStream.SafeFileHandle, firstEntry, options);
+			}
 		}
+
+		if (!hasDuplicates)
+			return;
 
 		foreach (ManifestFileSystemEntry entry in manifestEntry.FileSystemEntries.Skip(1))
 		{
@@ -268,6 +275,10 @@ internal class ArchiveUnpackerV1 : Unpacker
 			File.Copy(firstTargetFile, nextTargetFile, true);
 			SetMetadata(manifest, nextTargetFile, entry, options);
 		}
+
+		// The metadata of the first file is set after the duplicates are copied from it: a restored mode without read
+		// permission would make File.Copy fail, and reading the file for the copies could change its last access time.
+		SetMetadata(manifest, firstTargetFile, firstEntry, options);
 	}
 
 	private async Task ShowProgress(int current, int total, string prefixText)
@@ -278,7 +289,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private void SetMetadata(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
+		if (ShouldRestoreDates(manifest, options))
 		{
 			File.SetLastWriteTimeUtc(targetFile, manifestFileSystemEntry.LastWriteDateUtc!.Value);
 			File.SetLastAccessTimeUtc(targetFile, manifestFileSystemEntry.LastAccessDateUtc!.Value);
@@ -290,15 +301,19 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private void SetMetadata(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
+		if (ShouldRestoreDates(manifest, options))
 		{
 			File.SetLastWriteTimeUtc(targetFileHandle, manifestFileSystemEntry.LastWriteDateUtc!.Value);
 			File.SetLastAccessTimeUtc(targetFileHandle, manifestFileSystemEntry.LastAccessDateUtc!.Value);
 			File.SetCreationTimeUtc(targetFileHandle, manifestFileSystemEntry.CreationDateUtc!.Value);
 		}
 
-		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
-			File.SetUnixFileMode(targetFileHandle, manifestFileSystemEntry.FilePermissions!.Value);
+		SetPermissionsOnUnixSystems(manifest, targetFileHandle, manifestFileSystemEntry, options);
+	}
+
+	private static bool ShouldRestoreDates(Manifest manifest, UnpackOptions options)
+	{
+		return options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates);
 	}
 
 	[ExcludeFromCodeCoverage]
@@ -306,6 +321,13 @@ internal class ArchiveUnpackerV1 : Unpacker
 	{
 		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
 			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions!.Value);
+	}
+
+	[ExcludeFromCodeCoverage]
+	private void SetPermissionsOnUnixSystems(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFileHandle, manifestFileSystemEntry.FilePermissions!.Value);
 	}
 
 	[ExcludeFromCodeCoverage]
