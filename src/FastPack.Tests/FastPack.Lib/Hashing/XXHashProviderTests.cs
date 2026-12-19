@@ -1,4 +1,5 @@
-﻿using System.IO;
+﻿using System;
+using System.IO;
 using System.Threading.Tasks;
 using FastPack.Lib.Hashing;
 using AwesomeAssertions;
@@ -82,5 +83,39 @@ public class XXHashProviderTests
 
 		// assert
 		value.Should().Be("11372068393339243384");
+	}
+
+	private static readonly int[] Lengths = CreateLengths();
+
+	private static int[] CreateLengths()
+	{
+		// every length up to a few XXH64 stripes, then lengths around the block size of the hash provider
+		System.Collections.Generic.List<int> lengths = new();
+		for (int length = 0; length <= 300; length++)
+			lengths.Add(length);
+		foreach (int length in new[] { 1023, 1024, 1025, 65535, 65536, 65537, 512 * 1024 - 1, 512 * 1024, 512 * 1024 + 1, 1024 * 1024 + 3, 5 * 1024 * 1024 + 17 })
+			lengths.Add(length);
+		return lengths.ToArray();
+	}
+
+	[Test]
+	public async Task Ensure_CalculateHash_Returns_The_Same_Hashes_As_Standart_Hash_xxHash()
+	{
+		// arrange
+		IHashProvider hashProvider = new XXHashProvider();
+		Random random = new(1234);
+
+		foreach (int length in Lengths)
+		{
+			byte[] data = new byte[length];
+			random.NextBytes(data);
+
+			// act
+			string hash = await hashProvider.CalculateHash(new MemoryStream(data));
+
+			// assert
+			ulong expectedHash = await Standart.Hash.xxHash.xxHash64.ComputeHashAsync(new MemoryStream(data), 512 * 1024); // the call of the hash provider before
+			hash.Should().Be(expectedHash.ToString(), $"the length is {length}");
+		}
 	}
 }
