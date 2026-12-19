@@ -290,6 +290,7 @@ CMD> FastPack ... --maxmemory -900  # Result: Use up to 700 bytes of RAM
 
 By **default 80% of the available free RAM is used**. Which would be 12.8GB in our example.
 The RAM used is not the real RAM used for the whole application. Its only the size of RAM used for loading files into RAM for (de)compression. **The overall RAM consumption can be much higher**.
+For example, copy buffers (up to 1 MB per parallel file operation) and compression state are not counted against this limit.
 
 If files do not fit into the specified memory limits, they are processed in a streamed manner, which slows the overall process.
 

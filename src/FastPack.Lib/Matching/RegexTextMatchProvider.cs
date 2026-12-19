@@ -1,4 +1,5 @@
-﻿using System.Collections.Generic;
+﻿using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Text.RegularExpressions;
 
 namespace FastPack.Lib.Matching;
@@ -6,9 +7,16 @@ namespace FastPack.Lib.Matching;
 class RegexTextMatchProvider : ITextMatchProvider
 {
 	private const RegexOptions DefaultOptions = RegexOptions.Singleline | RegexOptions.CultureInvariant;
+
+	// The static Regex cache only holds 15 patterns by default, which is far too small when filtering
+	// with many patterns (e.g. one pattern per file). Therefore each pattern is constructed only once per provider instance.
+	private readonly ConcurrentDictionary<(string Pattern, bool CaseSensitive), Regex> _regexes = new();
+
 	public bool IsMatch(string text, string pattern, bool caseSensitive)
 	{
-		return Regex.IsMatch(text, pattern, caseSensitive ? DefaultOptions : DefaultOptions | RegexOptions.IgnoreCase);
+		Regex regex = _regexes.GetOrAdd((pattern, caseSensitive), static key =>
+			new Regex(key.Pattern, key.CaseSensitive ? DefaultOptions : DefaultOptions | RegexOptions.IgnoreCase));
+		return regex.IsMatch(text);
 	}
 
 	public bool IsPatternValid(string pattern)

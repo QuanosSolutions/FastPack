@@ -1,4 +1,6 @@
-﻿namespace FastPack.Lib;
+﻿using System;
+
+namespace FastPack.Lib;
 
 public static class Constants
 {
@@ -8,6 +10,14 @@ public static class Constants
 	public const int FastpackFileDataIndex = FastpackSignatureSize + FastpackFileVersionSize;
 	public const char FastpackManifestDirectorySeparatorChar = '/';
 	public const int BufferSize = 4096;
+	/// <summary>Buffer size for streams that read or write large sequential blocks (archive data, manifest, file contents).</summary>
+	internal const int LargeBufferSize = 1024 * 1024;
 	public static bool OpenFileStreamsAsync = true;
 	public static ushort CurrentManifestVersion = 1;
+
+	/// <summary>
+	/// Returns a buffer size between <see cref="BufferSize"/> and <see cref="LargeBufferSize"/> that fits the given
+	/// length, so that small reads don't allocate a large buffer and large reads need fewer system calls.
+	/// </summary>
+	internal static int GetBufferSize(long length) => (int)Math.Clamp(length, BufferSize, LargeBufferSize);
 }

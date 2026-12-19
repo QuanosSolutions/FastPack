@@ -47,7 +47,7 @@ public class InfoAction : IAction
 
 	private async Task<Manifest> GetManifestFromFile(string filePath)
 	{
-		await using FileStream fileStream = new(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, Constants.OpenFileStreamsAsync);
+		await using FileStream fileStream = new(filePath, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.LargeBufferSize, Constants.OpenFileStreamsAsync);
 		return await (await ArchiveUnpackerFactory.GetUnpacker(fileStream, Logger)).GetManifestFromStream(fileStream);
 	}
 }

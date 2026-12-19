@@ -123,7 +123,7 @@ public class PackAction : IAction
 		List<ManifestEntryWithCompressedStream> allFileEntries = manifestEntries.Where(x => x.Type == EntryType.File).OfType<ManifestEntryWithCompressedStream>().OrderByDescending(x => x.OriginalSize).ToList();
 
 		// Write FUP file...
-		await using (FileStream stream = new(Options.OutputFilePath, FileMode.Create, FileAccess.ReadWrite, FileShare.None, Constants.BufferSize, Constants.OpenFileStreamsAsync))
+		await using (FileStream stream = new(Options.OutputFilePath, FileMode.Create, FileAccess.ReadWrite, FileShare.None, Constants.LargeBufferSize, Constants.OpenFileStreamsAsync))
 		{
 			await archiveFileWriter.WriteHeader(stream, manifest);
 
@@ -152,10 +152,8 @@ public class PackAction : IAction
 					Interlocked.Increment(ref filesProcessed);
 					fileProgress.Report(filesProcessed);
 				},
-				(items, current) => {
-					long currentSize = items.Sum(x => x.OriginalSize);
-					return currentSize + current.OriginalSize <= Options.MaxMemory;
-				},
+				source => source.OriginalSize,
+				Options.MaxMemory!.Value,
 				source => source.Hash.ToIEnumerable(),
 				produced => produced.Hash,
 				Options.MaxDegreeOfParallelism!.Value,

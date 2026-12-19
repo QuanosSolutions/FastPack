@@ -42,7 +42,7 @@ public class NoCompressionFileCompressor : IFileCompressor
 		targetStream ??= new MemoryStream();
 
 		await using (Stream inputStream = new FileStream(Path.Combine(inputDirectory, inputFile), FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, Constants.OpenFileStreamsAsync))
-			await inputStream.CopyToAsync(targetStream);
+			await inputStream.CopyToAsync(targetStream, Constants.GetBufferSize(inputStream.Length));
 
 		return inMemory ? targetStream : null;
 	}

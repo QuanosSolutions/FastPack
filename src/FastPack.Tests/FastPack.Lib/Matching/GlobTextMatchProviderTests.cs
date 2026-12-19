@@ -26,7 +26,7 @@ public class GlobTextMatchProviderTests
 	{
 		new GlobTextMatchProvider().IsMatch(testData.Text, testData.Pattern, testData.CaseSensitive).Should().Be(testData.ExpectedResult);
 	}
-	
+
 	private static IEnumerable<MatchTestData> GetTestCaseData()
 	{
 		yield return new MatchTestData("this is a simple text", "*simple*", true, true);
@@ -49,5 +49,19 @@ public class GlobTextMatchProviderTests
 		yield return new MatchTestData("xyz", "[!yz]*", false, true);
 		yield return new MatchTestData("xyz", "*[!a-y]", false, true);
 		yield return new MatchTestData("xyz", "*[a-y]", false, false);
+	}
+
+	[Test]
+	public void Test_IsMatch_Same_Pattern_Respects_Case_Sensitivity_On_Repeated_Calls()
+	{
+		GlobTextMatchProvider provider = new();
+
+		for (int i = 0; i < 3; i++)
+		{
+			provider.IsMatch("Dir/File.TXT", "dir/*.txt", false).Should().BeTrue();
+			provider.IsMatch("Dir/File.TXT", "dir/*.txt", true).Should().BeFalse();
+			provider.IsMatch("dir/file.txt", "dir/*.txt", true).Should().BeTrue();
+			provider.IsMatch("dir/file.txt", "other/*.txt", true).Should().BeFalse();
+		}
 	}
 }
