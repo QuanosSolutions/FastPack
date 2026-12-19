@@ -396,4 +396,20 @@ internal class ArchiveUnpackerV1Tests
 		// assert
 		action.Should().Throw<ArgumentNullException>().WithMessage("Value cannot be null. (Parameter 'logger')");
 	}
+
+	[TestCase(CompressionAlgorithm.NoCompression, 1024 * 1024 - 1, 1024 * 1024 - 1, 0L)]
+	[TestCase(CompressionAlgorithm.NoCompression, 1024 * 1024, 1024 * 1024, 1024 * 1024L)]
+	[TestCase(CompressionAlgorithm.NoCompression, 1024 * 1024, 1024 * 1024 - 1, 0L)]
+	[TestCase(CompressionAlgorithm.Deflate, 1024 * 1024 - 1, 10, 0L)]
+	[TestCase(CompressionAlgorithm.Deflate, 1024 * 1024, 1024, 1024 * 1024L)]
+	[TestCase(CompressionAlgorithm.Deflate, 100L * 1024 * 1024, 100 * 1024, 100L * 1024 * 1024)]
+	[TestCase(CompressionAlgorithm.Deflate, 100L * 1024 * 1024, 10, 0L)]
+	[TestCase(CompressionAlgorithm.Deflate, long.MaxValue, 1, 0L)]
+	[TestCase((CompressionAlgorithm)99, 1024 * 1024, 1024 * 1024, 0L)]
+	public void Ensure_GetPreallocationSize_Only_Reserves_Plausible_Sizes(CompressionAlgorithm compressionAlgorithm, long originalSize, long dataSize, long expected)
+	{
+		ManifestEntry manifestEntry = new() { OriginalSize = originalSize, DataSize = dataSize };
+
+		ArchiveUnpackerV1.GetPreallocationSize(manifestEntry, compressionAlgorithm).Should().Be(expected);
+	}
 }

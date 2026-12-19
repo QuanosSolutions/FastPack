@@ -194,21 +194,43 @@ internal class ArchiveUnpackerV1 : Unpacker
 		});
 	}
 
-	private static FileStreamOptions CreateTargetFileStreamOptions(long size, bool useAsync)
+	// Deflate expands data by at most about 1032:1. The margin keeps valid archives above the limit.
+	private const long MaxDeflateExpansionRatio = 1100;
+
+	/// <summary>
+	/// Returns the number of bytes to reserve for a target file of the given entry, or 0 to not preallocate.
+	/// </summary>
+	internal static long GetPreallocationSize(ManifestEntry manifestEntry, CompressionAlgorithm compressionAlgorithm)
 	{
 		// Reserving the final size up front avoids repeated file extensions and fragmentation of large files. Small
 		// files are written with a few writes anyway, and preallocating them costs more than it saves.
+		long size = manifestEntry.OriginalSize;
+		if (size < Constants.LargeBufferSize)
+			return 0;
+
+		// The size comes from the manifest. Only reserve it if the entry's data can plausibly decompress to it, so a
+		// corrupt or hostile manifest cannot make the unpacker reserve disk space the entry never uses.
+		bool isPlausible = compressionAlgorithm switch {
+			CompressionAlgorithm.NoCompression => size <= manifestEntry.DataSize,
+			CompressionAlgorithm.Deflate => size / MaxDeflateExpansionRatio <= manifestEntry.DataSize,
+			_ => false
+		};
+		return isPlausible ? size : 0;
+	}
+
+	private static FileStreamOptions CreateTargetFileStreamOptions(long preallocationSize, bool useAsync)
+	{
 		return new FileStreamOptions {
 			Mode = FileMode.Create,
 			Access = FileAccess.Write,
 			Share = FileShare.None,
 			BufferSize = Constants.BufferSize,
 			Options = useAsync ? FileOptions.Asynchronous : FileOptions.None,
-			PreallocationSize = size >= Constants.LargeBufferSize ? size : 0
+			PreallocationSize = preallocationSize
 		};
 	}
 
-	private static async Task<FileStream[]> OpenFileStreams(IEnumerable<ManifestFileSystemEntry> entries, UnpackOptions options, long size)
+	private static async Task<FileStream[]> OpenFileStreams(IEnumerable<ManifestFileSystemEntry> entries, UnpackOptions options, long preallocationSize)
 	{
 		// Open FileStreams for every file. If opening of one file fails we need to dispose the files that were 
 		// already opened successfully.
@@ -218,7 +240,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 			foreach (var entry in entries)
 			{
 				var path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-				openedStreams.Add(new FileStream(path, CreateTargetFileStreamOptions(size, false)));
+				openedStreams.Add(new FileStream(path, CreateTargetFileStreamOptions(preallocationSize, false)));
 			}
 		}
 		catch
@@ -235,7 +257,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 	private async Task DecompressManifestEntry(UnpackOptions options, ManifestEntry manifestEntry, Manifest manifest,
 			SafeFileHandle archiveHandle, IFileCompressor fileCompressor)
 	{
-		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options, manifestEntry.OriginalSize);
+		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options, GetPreallocationSize(manifestEntry, manifest.CompressionAlgorithm));
 		try
 		{
 			const int decompressionChunkSize = 2 * 1024 * 1024;
@@ -275,7 +297,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 		bool hasDuplicates = manifestEntry.FileSystemEntries.Count > 1;
 
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
-		await using (FileStream fileStream = new(firstTargetFile, CreateTargetFileStreamOptions(manifestEntry.OriginalSize, Constants.OpenFileStreamsAsync)))
+		await using (FileStream fileStream = new(firstTargetFile, CreateTargetFileStreamOptions(GetPreallocationSize(manifestEntry, manifest.CompressionAlgorithm), Constants.OpenFileStreamsAsync)))
 		{
 			await ReadFromDataStream(archiveHandle, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
 			if (!hasDuplicates)
