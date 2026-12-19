@@ -5,8 +5,8 @@
 			"file": "DotNet.Glob.txt"
 		},
 		{
-			"name": "Standart.Hash.xxHash",
-			"file": "Standart.Hash.xxHash.txt"
+			"name": "System.IO.Hashing",
+			"file": "System.IO.Hashing.txt"
 		}
 	]
 }

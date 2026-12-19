@@ -1,7 +1,8 @@
 ﻿using System;
+using System.Buffers;
 using System.IO;
+using System.IO.Hashing;
 using System.Threading.Tasks;
-using Standart.Hash.xxHash;
 
 namespace FastPack.Lib.Hashing;
 
@@ -12,7 +13,19 @@ public class XXHashProvider : IHashProvider
 	private const int HashBufferSize = 512 * 1024;
 	public async Task<string> CalculateHash(Stream stream)
 	{
-		return (await xxHash64.ComputeHashAsync(stream, HashBufferSize)).ToString();
+		XxHash64 hash = new();
+		byte[] buffer = ArrayPool<byte>.Shared.Rent(HashBufferSize);
+		try
+		{
+			int read;
+			while ((read = await stream.ReadAsync(buffer.AsMemory(0, HashBufferSize))) > 0)
+				hash.Append(buffer.AsSpan(0, read));
+		}
+		finally
+		{
+			ArrayPool<byte>.Shared.Return(buffer);
+		}
+		return hash.GetCurrentHashAsUInt64().ToString();
 	}
 
 	public string HashBytesToString(ReadOnlySpan<byte> bytes)

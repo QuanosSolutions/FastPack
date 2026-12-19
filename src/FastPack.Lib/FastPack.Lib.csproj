@@ -24,7 +24,7 @@
   <ItemGroup>
     <None Remove="Licenses\FastPackLicense.txt" />
     <None Remove="Licenses\ThirdParty\DotNet.Glob.txt" />
-    <None Remove="Licenses\ThirdParty\Standart.Hash.xxHash.txt" />
+    <None Remove="Licenses\ThirdParty\System.IO.Hashing.txt" />
     <None Remove="Licenses\ThirdParty\ThirdPartyLicenses.json" />
   </ItemGroup>
   <ItemGroup>
@@ -33,7 +33,7 @@
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Standart.Hash.xxHash.Signed" />
+    <PackageReference Include="System.IO.Hashing" />
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="FastPack" />
@@ -48,7 +48,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Licenses\FastPackLicense.txt" />
     <EmbeddedResource Include="Licenses\ThirdParty\DotNet.Glob.txt" />
-    <EmbeddedResource Include="Licenses\ThirdParty\Standart.Hash.xxHash.txt" />
+    <EmbeddedResource Include="Licenses\ThirdParty\System.IO.Hashing.txt" />
     <EmbeddedResource Include="Licenses\ThirdParty\ThirdPartyLicenses.json" />
   </ItemGroup>
 
