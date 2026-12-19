@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
+using System.Threading;
 using System.Threading.Tasks;
 using FastPack.Lib.Compression;
 using FastPack.TestFramework;
@@ -166,7 +167,8 @@ public class DeflateFileCompressorTests
 		MemoryStream targetStream = new();
 
 		// act
-		await DeflateFileCompressor.CompressInParallelBlocks(new MemoryStream(content), targetStream, CompressionLevel.Optimal, maxParallelBlocks);
+		SemaphoreSlim compressionSlots = new(maxParallelBlocks);
+		await DeflateFileCompressor.CompressInParallelBlocks(new MemoryStream(content), targetStream, CompressionLevel.Optimal, maxParallelBlocks, compressionSlots);
 
 		// assert
 		targetStream.Position = 0;
@@ -174,6 +176,67 @@ public class DeflateFileCompressorTests
 		MemoryStream decompressed = new();
 		await deflateStream.CopyToAsync(decompressed);
 		decompressed.ToArray().Should().Equal(content);
+		compressionSlots.CurrentCount.Should().Be(maxParallelBlocks);
+	}
+
+	[Test]
+	public async Task Ensure_Parallel_Blocks_Release_Compression_Slots_After_A_Read_Error()
+	{
+		// arrange
+		SemaphoreSlim compressionSlots = new(2);
+		Stream failingStream = new FailingReadStream(CreateMixedContent(5 * DeflateFileCompressor.ParallelBlockSize), 3 * DeflateFileCompressor.ParallelBlockSize);
+
+		// act
+		Func<Task> act = () => DeflateFileCompressor.CompressInParallelBlocks(failingStream, new MemoryStream(), CompressionLevel.Optimal, 4, compressionSlots);
+
+		// assert
+		await act.Should().ThrowAsync<IOException>();
+		compressionSlots.CurrentCount.Should().Be(2);
+	}
+
+	[Test]
+	public void Ensure_MaxDegreeOfParallelism_Must_Be_Positive()
+	{
+		// arrange
+		DeflateFileCompressor fileCompressor = new();
+
+		// act
+		Action act = () => fileCompressor.MaxDegreeOfParallelism = 0;
+
+		// assert
+		act.Should().Throw<ArgumentOutOfRangeException>();
+		fileCompressor.MaxDegreeOfParallelism.Should().Be(Environment.ProcessorCount);
+	}
+
+	[TestCase(1)]
+	[TestCase(3)]
+	public async Task Ensure_CompressFile_Output_Does_Not_Depend_On_MaxDegreeOfParallelism(int maxDegreeOfParallelism)
+	{
+		// arrange
+		byte[] content = CreateMixedContent(4 * DeflateFileCompressor.ParallelBlockSize + 3);
+
+		await TestUtil.UseRandomTempDirectory(async tempDirectory =>
+		{
+			await File.WriteAllBytesAsync(Path.Combine(tempDirectory, "test.bin"), content);
+
+			// act
+			Stream defaultStream = await new DeflateFileCompressor().CompressFile(tempDirectory, "test.bin", (ushort)CompressionLevel.Optimal);
+			Stream limitedStream = await new DeflateFileCompressor { MaxDegreeOfParallelism = maxDegreeOfParallelism }.CompressFile(tempDirectory, "test.bin", (ushort)CompressionLevel.Optimal);
+
+			// assert
+			((MemoryStream)limitedStream).ToArray().Should().Equal(((MemoryStream)defaultStream).ToArray());
+		});
+	}
+
+	/// <summary>Reads like a <see cref="MemoryStream"/> until <c>failAfter</c> bytes were read, then throws.</summary>
+	private class FailingReadStream(byte[] content, int failAfter) : MemoryStream(content)
+	{
+		public override ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+		{
+			if (Position >= failAfter)
+				throw new IOException("Simulated read error");
+			return base.ReadAsync(buffer[..Math.Min(buffer.Length, failAfter - (int)Position)], cancellationToken);
+		}
 	}
 
 	[TestCase(DeflateFileCompressor.ParallelBlockSize)]

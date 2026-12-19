@@ -230,6 +230,8 @@ public class PackAction : IAction
 		}
 
 		IFileCompressor compressor = FileCompressorFactory.GetCompressor(Options.CompressionAlgorithm);
+		if (compressor is DeflateFileCompressor deflateFileCompressor)
+			deflateFileCompressor.MaxDegreeOfParallelism = Options.MaxDegreeOfParallelism.Value;
 		IDictionary<ushort, string> compressionLevelValuesWithNames = compressor.GetCompressionLevelValuesWithNames();
 
 		if (Options.CompressionLevel.HasValue && !compressionLevelValuesWithNames.ContainsKey(Options.CompressionLevel.Value))
