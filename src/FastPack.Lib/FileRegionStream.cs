@@ -16,6 +16,7 @@ internal sealed class FileRegionStream : Stream
 	private readonly long _offset;
 	private readonly long _length;
 	private long _position;
+	private bool _isDisposed;
 
 	public FileRegionStream(SafeFileHandle fileHandle, long offset, long length)
 	{
@@ -27,8 +28,8 @@ internal sealed class FileRegionStream : Stream
 		_length = length;
 	}
 
-	public override bool CanRead => !_fileHandle.IsClosed;
-	public override bool CanSeek => !_fileHandle.IsClosed;
+	public override bool CanRead => !_isDisposed && !_fileHandle.IsClosed;
+	public override bool CanSeek => !_isDisposed && !_fileHandle.IsClosed;
 	public override bool CanWrite => false;
 	public override long Length => _length;
 
@@ -94,9 +95,16 @@ internal sealed class FileRegionStream : Stream
 	public override void SetLength(long value) => throw new NotSupportedException();
 	public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
 
+	protected override void Dispose(bool disposing)
+	{
+		// The handle is shared with other instances and owned by the caller, so it stays open.
+		_isDisposed = true;
+		base.Dispose(disposing);
+	}
+
 	private int GetReadCount(int requestedCount)
 	{
-		ObjectDisposedException.ThrowIf(_fileHandle.IsClosed, this);
+		ObjectDisposedException.ThrowIf(_isDisposed || _fileHandle.IsClosed, this);
 		return (int)Math.Clamp(_length - _position, 0, requestedCount);
 	}
 }

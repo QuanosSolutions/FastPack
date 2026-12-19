@@ -80,4 +80,22 @@ internal class FileRegionStreamTests
 
 		act.Should().Throw<ObjectDisposedException>();
 	}
+
+	[Test]
+	public void Ensure_Read_After_Dispose_Throws_And_Keeps_The_Handle_Open()
+	{
+		using FastPackTestContext testContext = FastPackTestContext.Create(true);
+		string path = Path.Combine(testContext.TestRootDirectoryPath, "data.bin");
+		File.WriteAllBytes(path, CreateContent(100));
+		using SafeFileHandle handle = File.OpenHandle(path);
+		FileRegionStream stream = new(handle, 0, 100);
+		stream.Dispose();
+
+		Action act = () => stream.ReadByte();
+
+		act.Should().Throw<ObjectDisposedException>();
+		stream.CanRead.Should().BeFalse();
+		stream.CanSeek.Should().BeFalse();
+		handle.IsClosed.Should().BeFalse();
+	}
 }
