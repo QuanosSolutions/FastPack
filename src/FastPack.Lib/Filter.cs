@@ -103,10 +103,10 @@ internal class Filter : IFilter
 		PatternMatcher excludeFilters = new(textMatchProvider.NormalizePathFilters(options.ExcludeFilters, pathSeparator), textMatchProvider, !options.FilterCaseInsensitive);
 		
 		List<ElementState<T>> includedElementsSortedByRelativePath = ProcessIncludes(elements, pathSeparator, getRelativePathFunc, isDirectoryFunc, includeFilters);
-		ProcessExcludes(pathSeparator, getRelativePathFunc, isDirectoryFunc, excludeFilters, includedElementsSortedByRelativePath);
-		RemoveOrphanedDirectories(pathSeparator, getRelativePathFunc, includedElementsSortedByRelativePath);
+		List<ElementState<T>> remainingElements = ProcessExcludes(pathSeparator, getRelativePathFunc, isDirectoryFunc, excludeFilters, includedElementsSortedByRelativePath);
+		remainingElements = RemoveOrphanedDirectories(pathSeparator, getRelativePathFunc, remainingElements);
 
-		return includedElementsSortedByRelativePath.ConvertAll(e => e.Element);
+		return remainingElements.ConvertAll(e => e.Element);
 	}
 
 	private static List<ElementState<T>> ProcessIncludes<T>(IEnumerable<T> elements, char pathSeparator, Func<T, string> getRelativePathFunc, Func<T, bool> isDirectoryFunc, PatternMatcher includeFilters)
@@ -174,62 +174,62 @@ internal class Filter : IFilter
 		return filteredElementStates.OrderBy(e => e.Key, pathComparer).Select(kv => kv.Value).ToList();
 	}
 
-	private static void ProcessExcludes<T>(char pathSeparator, Func<T, string> getRelativePathFunc,
+	// Both of the following steps copy the remaining elements into a new list instead of removing elements from the
+	// given one. Removing an element shifts all elements behind it, which makes removing many elements quadratic.
+
+	private static List<ElementState<T>> ProcessExcludes<T>(char pathSeparator, Func<T, string> getRelativePathFunc,
 		Func<T, bool> isDirectoryFunc, PatternMatcher excludeFilters, List<ElementState<T>> includedElementsSortedByRelativePath)
 	{
 		if (excludeFilters.IsEmpty)
-			return;
+			return includedElementsSortedByRelativePath;
 
-		for (int i = 0; i <= includedElementsSortedByRelativePath.Count - 1; i++)
+		List<ElementState<T>> remainingElements = new(includedElementsSortedByRelativePath.Count);
+		for (int i = 0; i < includedElementsSortedByRelativePath.Count; i++)
 		{
-			T element = includedElementsSortedByRelativePath[i].Element;
-			string relativePath = getRelativePathFunc(element);
+			ElementState<T> state = includedElementsSortedByRelativePath[i];
+			string relativePath = getRelativePathFunc(state.Element);
 
-			bool excluded = excludeFilters.IsMatch(relativePath);
-
-			if (!excluded)
-				continue;
-
-			includedElementsSortedByRelativePath.RemoveAt(i);
-			i--;
-
-			if (!isDirectoryFunc(element))
-				continue;
-
-			string directoryWithSeparator = relativePath + pathSeparator;
-
-			// find all children and remove them
-			for (int c = i + 1; c <= includedElementsSortedByRelativePath.Count - 1; c++)
+			if (!excludeFilters.IsMatch(relativePath))
 			{
-				T childElement = includedElementsSortedByRelativePath[c].Element;
-
-				// we check if the child entry starts with the directory including the separator, if so we include the directory
-				string childRelativePath = getRelativePathFunc(childElement);
-				if (!childRelativePath.StartsWith(directoryWithSeparator, StringComparison.Ordinal))
-					break;
-
-				includedElementsSortedByRelativePath.RemoveAt(c);
-				c--;
+				remainingElements.Add(state);
+				continue;
 			}
+
+			if (!isDirectoryFunc(state.Element))
+				continue;
+
+			// skip all children of the excluded directory, which directly follow it in the sorted list
+			string directoryWithSeparator = relativePath + pathSeparator;
+			while (i + 1 < includedElementsSortedByRelativePath.Count && getRelativePathFunc(includedElementsSortedByRelativePath[i + 1].Element).StartsWith(directoryWithSeparator, StringComparison.Ordinal))
+				i++;
 		}
+
+		return remainingElements;
 	}
 
-	private static void RemoveOrphanedDirectories<T>(char pathSeparator, Func<T, string> getRelativePathFunc, List<ElementState<T>> includedElementsSortedByRelativePath)
+	private static List<ElementState<T>> RemoveOrphanedDirectories<T>(char pathSeparator, Func<T, string> getRelativePathFunc, List<ElementState<T>> includedElementsSortedByRelativePath)
 	{
-		// handle directories that were included only because of their children. If no children are left, they have to be removed
+		// Handle directories that were included only because of their children. If no children are left, they have to be removed.
+		// The elements are processed from the end, so that a directory is checked against the element that remains
+		// behind it after the removal of its orphaned subdirectories.
+		List<ElementState<T>> remainingElementsInReverseOrder = new(includedElementsSortedByRelativePath.Count);
 		for (int i = includedElementsSortedByRelativePath.Count - 1; i >= 0; i--)
 		{
 			ElementState<T> state = includedElementsSortedByRelativePath[i];
-			if (!state.RemoveIfChildrenMissing)
-				continue;
+			if (state.RemoveIfChildrenMissing)
+			{
+				string directoryWithSeparator = getRelativePathFunc(state.Element) + pathSeparator;
 
-			string directoryWithSeparator = getRelativePathFunc(state.Element) + pathSeparator;
+				// the directory stays if the next remaining entry starts with the directory including the separator
+				bool hasChildren = remainingElementsInReverseOrder.Count > 0 && getRelativePathFunc(remainingElementsInReverseOrder[^1].Element).StartsWith(directoryWithSeparator, StringComparison.Ordinal);
+				if (!hasChildren)
+					continue;
+			}
 
-			// we check if the next entry starts with the directory including the separator, if so we include the directory
-			if (i + 1 < includedElementsSortedByRelativePath.Count && getRelativePathFunc(includedElementsSortedByRelativePath[i + 1].Element).StartsWith(directoryWithSeparator, StringComparison.Ordinal))
-				continue;
-
-			includedElementsSortedByRelativePath.RemoveAt(i);
+			remainingElementsInReverseOrder.Add(state);
 		}
+
+		remainingElementsInReverseOrder.Reverse();
+		return remainingElementsInReverseOrder;
 	}
 }
