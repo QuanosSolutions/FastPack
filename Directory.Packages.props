@@ -13,7 +13,7 @@
     <PackageVersion Include="JUnitTestLogger" Version="1.1.0" />
     <PackageVersion Include="K4os.Hash.xxHash" Version="1.0.8" />
     <PackageVersion Include="Microsoft.NET.Test.Sdk" Version="18.0.1" />
-    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="8.0.0" />
+    <PackageVersion Include="Microsoft.SourceLink.GitHub" Version="10.0.405" />
     <PackageVersion Include="Moq" Version="4.20.72" />
     <PackageVersion Include="Moq.Analyzers" Version="0.0.9" />
     <PackageVersion Include="NUnit" Version="4.4.0" />

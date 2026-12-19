@@ -15,6 +15,9 @@ public static class Constants
 	public static bool OpenFileStreamsAsync = true;
 	public static ushort CurrentManifestVersion = 1;
 
+	/// <summary>Initial capacity for a memory stream that receives about <paramref name="length"/> bytes.</summary>
+	internal static int GetMemoryStreamCapacity(long length) => (int)Math.Clamp(length, 0, Array.MaxLength);
+
 	/// <summary>
 	/// Returns a buffer size between <see cref="BufferSize"/> and <see cref="LargeBufferSize"/> that fits the given
 	/// length, so that small reads don't allocate a large buffer and large reads need fewer system calls.

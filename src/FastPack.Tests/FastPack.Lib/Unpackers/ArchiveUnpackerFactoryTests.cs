@@ -142,4 +142,42 @@ internal class ArchiveUnpackerFactoryTests
 		// assert
 		act.Should().Throw<NotSupportedException>().WithMessage("There is no unpacker for version 9999.");
 	}
+
+	[Test]
+	public async Task Ensure_GetUnpacker_Reads_The_Signature_From_A_Stream_That_Returns_Partial_Reads()
+	{
+		// arrange
+		IArchiveUnpackerFactory archiveUnpackerFactory = new ArchiveUnpackerFactory();
+		Mock<ILogger> loggerMock = new Mock<ILogger>();
+		await using MemoryStream memoryStream = new MemoryStream();
+		Manifest manifest = new Manifest();
+		IArchiveManifestWriter archiveManifestWriter = new BinaryArchiveManifestWriterV1();
+		IArchiveFileWriter archiveFileWriter = new BinaryArchiveFileWriterV1(archiveManifestWriter);
+		await archiveFileWriter.WriteHeader(memoryStream, manifest);
+		await archiveManifestWriter.WriteManifest(memoryStream, manifest);
+		memoryStream.Position = 0;
+		await using OneBytePerReadStream stream = new(memoryStream);
+
+		// act
+		IUnpacker unpacker = await archiveUnpackerFactory.GetUnpacker(stream, loggerMock.Object);
+
+		// assert
+		unpacker.Should().BeOfType<ArchiveUnpackerV1>();
+		stream.Position.Should().Be(0);
+	}
+
+	// Streams such as network or pipe streams may return fewer bytes than requested.
+	private sealed class OneBytePerReadStream(Stream inner) : Stream
+	{
+		public override bool CanRead => inner.CanRead;
+		public override bool CanSeek => inner.CanSeek;
+		public override bool CanWrite => false;
+		public override long Length => inner.Length;
+		public override long Position { get => inner.Position; set => inner.Position = value; }
+		public override void Flush() { }
+		public override int Read(byte[] buffer, int offset, int count) => inner.Read(buffer, offset, Math.Min(count, 1));
+		public override long Seek(long offset, SeekOrigin origin) => inner.Seek(offset, origin);
+		public override void SetLength(long value) => throw new NotSupportedException();
+		public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+	}
 }

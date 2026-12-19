@@ -16,7 +16,7 @@ jobs:
       - name: Build ${{ matrix.os }}
         run: dotnet publish -r ${{ matrix.os }} -c Release -o output/${{ matrix.os }} --verbosity q --self-contained True -p:PublishTrimmed=True -p:IncludeNativeLibrariesForSelfExtract=True -p:EnableCompressionInSingleFile=True ./src/FastPack/FastPack.csproj
       - name: Upload artifacts for ${{ matrix.os }}
-        uses: actions/upload-artifact@v5
+        uses: actions/upload-artifact@v6
         with:
           name: FastPack executable ${{ matrix.os }}
           path: |

@@ -2,16 +2,18 @@
 using BenchmarkDotNet.Attributes;
 using FastPack.Benchmarks.EndToEnd;
 using FastPack.Lib;
+using Microsoft.Win32.SafeHandles;
 
 namespace FastPack.Benchmarks.Micro;
 
 /// <summary>
-/// Decompresses deflate entries of an archive-like file through <see cref="SubStream"/>, the way the
-/// unpacker reads file data: one FileStream per entry (4 KiB buffer, async) wrapped in a SubStream and a DeflateStream.
+/// Decompresses deflate entries of an archive-like file through <see cref="FileRegionStream"/>, the way the
+/// unpacker reads file data: one shared async file handle, a FileRegionStream per entry, a BufferedStream and a
+/// DeflateStream.
 /// </summary>
 [Config(typeof(LongRunningBenchmarkConfig))]
 [MemoryDiagnoser]
-public class SubStreamBenchmarks
+public class FileRegionStreamBenchmarks
 {
 	private string _filePath = null!;
 	private readonly List<(long Index, long Size)> _entries = new();
@@ -22,7 +24,7 @@ public class SubStreamBenchmarks
 	[GlobalSetup]
 	public void GlobalSetup()
 	{
-		_filePath = Path.Combine(BenchmarkData.CreateEmptyWorkDirectory("substream"), "data.bin");
+		_filePath = Path.Combine(BenchmarkData.CreateEmptyWorkDirectory("fileregionstream"), "data.bin");
 		Random random = new(42);
 		int entryCount = (int)Math.Max(16, 64L * 1024 * 1024 / EntrySize / 4);
 		using FileStream fileStream = File.Create(_filePath);
@@ -43,11 +45,12 @@ public class SubStreamBenchmarks
 	{
 		long total = 0;
 		byte[] buffer = new byte[2 * 1024 * 1024];
+		using SafeFileHandle fileHandle = File.OpenHandle(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.Asynchronous);
 		foreach ((long index, long size) in _entries)
 		{
-			await using FileStream fileStream = new(_filePath, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, true);
-			await using SubStream subStream = new(fileStream, index, size);
-			await using DeflateStream deflateStream = new(subStream, CompressionMode.Decompress);
+			await using FileRegionStream regionStream = new(fileHandle, index, size);
+			await using BufferedStream bufferedStream = new(regionStream, Constants.GetBufferSize(size));
+			await using DeflateStream deflateStream = new(bufferedStream, CompressionMode.Decompress);
 			int read;
 			while ((read = await deflateStream.ReadAsync(buffer)) > 0)
 				total += read;

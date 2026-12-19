@@ -8,7 +8,7 @@ namespace FastPack.Benchmarks.EndToEnd;
 
 /// <summary>
 /// Unpacks an archive (created once in the global setup) with the public <see cref="UnpackAction"/> API.
-/// Covers the archive read path (SubStream, buffer sizes) and the scheduling of the unpack work.
+/// Covers the archive read path (FileRegionStream, buffer sizes) and the scheduling of the unpack work.
 /// </summary>
 [Config(typeof(LongRunningBenchmarkConfig))]
 [MemoryDiagnoser]

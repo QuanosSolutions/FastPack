@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using FastPack.Lib.Compression;
 using FastPack.Lib.Logging;
 using FastPack.Lib.ManifestManagement;
@@ -169,6 +170,10 @@ internal class ArchiveUnpackerV1 : Unpacker
 		// late keeps one core busy at the end while all other cores are idle.
 		List<ManifestEntry> allFileEntries = manifestEntries.Where(x => x.Type == EntryType.File).OrderByDescending(x => x.OriginalSize).ToList();
 		
+		// All entries read from one shared handle at absolute offsets instead of opening the archive once per entry.
+		using SafeFileHandle archiveHandle = File.OpenHandle(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read,
+				Constants.OpenFileStreamsAsync ? FileOptions.Asynchronous : FileOptions.None);
+
 		int filesProcessed = 0;
 		IProgress<int> unpackProgress = new Progress<int>(current => ShowProgress(current, allFileEntries.Count, "Unpack progress: ").Wait());
 
@@ -176,19 +181,56 @@ internal class ArchiveUnpackerV1 : Unpacker
 				MaxDegreeOfParallelism = options.MaxDegreeOfParallelism.Value
 		}, async (fileEntry, _) => {
 			if (isCopyOnWriteEnabled)
-				await DecompressManifestEntryCow(options, fileEntry, manifest, inputFile, fileCompressor);
+				await DecompressManifestEntryCow(options, fileEntry, manifest, archiveHandle, fileCompressor);
 			else
-				await DecompressManifestEntry(options, fileEntry, manifest, inputFile, fileCompressor);
+				await DecompressManifestEntry(options, fileEntry, manifest, archiveHandle, fileCompressor);
 
 			if (!options.ShowProgress)
 				return;
 
-			Interlocked.Increment(ref filesProcessed);
-			unpackProgress.Report(filesProcessed);
+			int current = Interlocked.Increment(ref filesProcessed);
+			if (ProgressThrottle.ShouldReport(current, allFileEntries.Count))
+				unpackProgress.Report(current);
 		});
 	}
 
-	private static async Task<FileStream[]> OpenFileStreams(IEnumerable<ManifestFileSystemEntry> entries, UnpackOptions options)
+	// Deflate expands data by at most about 1032:1. The margin keeps valid archives above the limit.
+	private const long MaxDeflateExpansionRatio = 1100;
+
+	/// <summary>
+	/// Returns the number of bytes to reserve for a target file of the given entry, or 0 to not preallocate.
+	/// </summary>
+	internal static long GetPreallocationSize(ManifestEntry manifestEntry, CompressionAlgorithm compressionAlgorithm)
+	{
+		// Reserving the final size up front avoids repeated file extensions and fragmentation of large files. Small
+		// files are written with a few writes anyway, and preallocating them costs more than it saves.
+		long size = manifestEntry.OriginalSize;
+		if (size < Constants.LargeBufferSize)
+			return 0;
+
+		// The size comes from the manifest. Only reserve it if the entry's data can plausibly decompress to it, so a
+		// corrupt or hostile manifest cannot make the unpacker reserve disk space the entry never uses.
+		bool isPlausible = compressionAlgorithm switch {
+			CompressionAlgorithm.NoCompression => size <= manifestEntry.DataSize,
+			CompressionAlgorithm.Deflate => size / MaxDeflateExpansionRatio <= manifestEntry.DataSize,
+			_ => false
+		};
+		return isPlausible ? size : 0;
+	}
+
+	private static FileStreamOptions CreateTargetFileStreamOptions(long preallocationSize, bool useAsync)
+	{
+		return new FileStreamOptions {
+			Mode = FileMode.Create,
+			Access = FileAccess.Write,
+			Share = FileShare.None,
+			BufferSize = Constants.BufferSize,
+			Options = useAsync ? FileOptions.Asynchronous : FileOptions.None,
+			PreallocationSize = preallocationSize
+		};
+	}
+
+	private static async Task<FileStream[]> OpenFileStreams(IEnumerable<ManifestFileSystemEntry> entries, UnpackOptions options, long preallocationSize)
 	{
 		// Open FileStreams for every file. If opening of one file fails we need to dispose the files that were 
 		// already opened successfully.
@@ -198,7 +240,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 			foreach (var entry in entries)
 			{
 				var path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-				openedStreams.Add(File.Open(path, FileMode.Create, FileAccess.Write));
+				openedStreams.Add(new FileStream(path, CreateTargetFileStreamOptions(preallocationSize, false)));
 			}
 		}
 		catch
@@ -213,13 +255,13 @@ internal class ArchiveUnpackerV1 : Unpacker
 	}
 	
 	private async Task DecompressManifestEntry(UnpackOptions options, ManifestEntry manifestEntry, Manifest manifest,
-			string inputFile, IFileCompressor fileCompressor)
+			SafeFileHandle archiveHandle, IFileCompressor fileCompressor)
 	{
-		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options);
+		var fileStreams = await OpenFileStreams(manifestEntry.FileSystemEntries, options, GetPreallocationSize(manifestEntry, manifest.CompressionAlgorithm));
 		try
 		{
 			const int decompressionChunkSize = 2 * 1024 * 1024;
-			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream =>
+			await ReadFromDataStream(archiveHandle, manifestEntry, async decompressionStream =>
 					await fileCompressor.DecompressFileChunked(decompressionStream, decompressionChunkSize,
 							async (memory) => {
 								foreach (var fileStream in fileStreams)
@@ -228,10 +270,15 @@ internal class ArchiveUnpackerV1 : Unpacker
 								}
 							}));
 
+			// The metadata is set on the open handles after all data is flushed. Setting it before the flush lets the
+			// final write update the last write time again, and setting it by path after closing the files reopens
+			// every file, which is much slower on Windows.
+			int index = 0;
 			foreach (var entry in manifestEntry.FileSystemEntries)
 			{
-				string path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-				SetMetadata(manifest, path, entry, options);
+				FileStream fileStream = fileStreams[index++];
+				await fileStream.FlushAsync();
+				SetMetadata(manifest, fileStream.SafeFileHandle, entry, options);
 			}
 		}
 		finally
@@ -244,13 +291,24 @@ internal class ArchiveUnpackerV1 : Unpacker
 	}
 
 	private async Task DecompressManifestEntryCow(UnpackOptions options, ManifestEntry manifestEntry, Manifest manifest,
-			string inputFile, IFileCompressor fileCompressor)
+			SafeFileHandle archiveHandle, IFileCompressor fileCompressor)
 	{
 		ManifestFileSystemEntry firstEntry = manifestEntry.FileSystemEntries.First();
+		bool hasDuplicates = manifestEntry.FileSystemEntries.Count > 1;
 
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
-		await using (FileStream fileStream = new(firstTargetFile, FileMode.Create, FileAccess.Write, FileShare.None, Constants.BufferSize, Constants.OpenFileStreamsAsync))
-			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
+		await using (FileStream fileStream = new(firstTargetFile, CreateTargetFileStreamOptions(GetPreallocationSize(manifestEntry, manifest.CompressionAlgorithm), Constants.OpenFileStreamsAsync)))
+		{
+			await ReadFromDataStream(archiveHandle, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
+			if (!hasDuplicates)
+			{
+				await fileStream.FlushAsync();
+				SetMetadata(manifest, fileStream.SafeFileHandle, firstEntry, options);
+			}
+		}
+
+		if (!hasDuplicates)
+			return;
 
 		foreach (ManifestFileSystemEntry entry in manifestEntry.FileSystemEntries.Skip(1))
 		{
@@ -258,6 +316,9 @@ internal class ArchiveUnpackerV1 : Unpacker
 			File.Copy(firstTargetFile, nextTargetFile, true);
 			SetMetadata(manifest, nextTargetFile, entry, options);
 		}
+
+		// The metadata of the first file is set after the duplicates are copied from it: a restored mode without read
+		// permission would make File.Copy fail, and reading the file for the copies could change its last access time.
 		SetMetadata(manifest, firstTargetFile, firstEntry, options);
 	}
 
@@ -269,7 +330,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private void SetMetadata(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
+		if (ShouldRestoreDates(manifest, options))
 		{
 			File.SetLastWriteTimeUtc(targetFile, manifestFileSystemEntry.LastWriteDateUtc!.Value);
 			File.SetLastAccessTimeUtc(targetFile, manifestFileSystemEntry.LastAccessDateUtc!.Value);
@@ -279,25 +340,51 @@ internal class ArchiveUnpackerV1 : Unpacker
 		SetPermissionsOnUnixSystems(manifest, targetFile, manifestFileSystemEntry, options);
 	}
 
+	private void SetMetadata(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		if (ShouldRestoreDates(manifest, options))
+		{
+			File.SetLastWriteTimeUtc(targetFileHandle, manifestFileSystemEntry.LastWriteDateUtc!.Value);
+			File.SetLastAccessTimeUtc(targetFileHandle, manifestFileSystemEntry.LastAccessDateUtc!.Value);
+			File.SetCreationTimeUtc(targetFileHandle, manifestFileSystemEntry.CreationDateUtc!.Value);
+		}
+
+		SetPermissionsOnUnixSystems(manifest, targetFileHandle, manifestFileSystemEntry, options);
+	}
+
+	private static bool ShouldRestoreDates(Manifest manifest, UnpackOptions options)
+	{
+		return options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates);
+	}
+
 	[ExcludeFromCodeCoverage]
 	private void SetPermissionsOnUnixSystems(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (!options.RestorePermissions ||
-		    !manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) ||
-		    OperatingSystem.IsWindows())
-			return;
-		if (manifestFileSystemEntry.FilePermissions.HasValue)
-		{
-			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions.Value);
-		}
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions!.Value);
 	}
 
-	private async Task ReadFromDataStream(string inputFile, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
+	[ExcludeFromCodeCoverage]
+	private void SetPermissionsOnUnixSystems(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFileHandle, manifestFileSystemEntry.FilePermissions!.Value);
+	}
+
+	[ExcludeFromCodeCoverage]
+	private static bool ShouldSetPermissionsOnUnixSystems(Manifest manifest, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		return options.RestorePermissions &&
+		       manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) &&
+		       manifestFileSystemEntry.FilePermissions.HasValue;
+	}
+
+	private static async Task ReadFromDataStream(SafeFileHandle archiveHandle, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
 	{
 		// The decompressor reads in small (8 KiB) blocks. A buffer that holds the whole entry (up to 1 MiB) reduces the number of file system reads.
-		await using Stream fileStream = new FileStream(inputFile, FileMode.Open, FileAccess.Read, FileShare.Read, Constants.GetBufferSize(manifestEntry.DataSize), Constants.OpenFileStreamsAsync);
-		await using SubStream archiveSubStream = new(fileStream, manifestEntry.DataIndex, manifestEntry.DataSize);
-		await readFromStreamAction(archiveSubStream);
+		await using FileRegionStream archiveRegionStream = new(archiveHandle, manifestEntry.DataIndex, manifestEntry.DataSize);
+		await using BufferedStream bufferedStream = new(archiveRegionStream, Constants.GetBufferSize(manifestEntry.DataSize));
+		await readFromStreamAction(bufferedStream);
 	}
 
 	private static bool IsCopyOnWriteEnabled(UnpackOptions options)

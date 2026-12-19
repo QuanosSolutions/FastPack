@@ -76,8 +76,9 @@ public class PackAction : IAction
 			if (!Options.ShowProgress)
 				return;
 
-			Interlocked.Increment(ref processedHashes);
-			hashProgress.Report(processedHashes);
+			int current = Interlocked.Increment(ref processedHashes);
+			if (ProgressThrottle.ShouldReport(current, filteredFileInfos.Count))
+				hashProgress.Report(current);
 		});
 		await Logger.FinishTextProgress($"Determined hashes in {currentStopwatch.Elapsed}.");
 
@@ -149,8 +150,9 @@ public class PackAction : IAction
 					if (!Options.ShowProgress)
 						return;
 
-					Interlocked.Increment(ref filesProcessed);
-					fileProgress.Report(filesProcessed);
+					int current = Interlocked.Increment(ref filesProcessed);
+					if (ProgressThrottle.ShouldReport(current, allFileEntries.Count + 1))
+						fileProgress.Report(current);
 				},
 				source => source.OriginalSize,
 				Options.MaxMemory!.Value,
@@ -167,8 +169,9 @@ public class PackAction : IAction
 				if (!Options.ShowProgress)
 					continue;
 
-				Interlocked.Increment(ref filesProcessed);
-				fileProgress.Report(filesProcessed);
+				int current = Interlocked.Increment(ref filesProcessed);
+				if (ProgressThrottle.ShouldReport(current, allFileEntries.Count + 1))
+					fileProgress.Report(current);
 			}
 
 			// reorder entries by their DataIndex to make sure that during extract we don't have to seek too far and too much
@@ -285,21 +288,21 @@ public class PackAction : IAction
 				};
 				return manifestEntry;
 			});
-			lock (entry.FileSystemEntries)
+			// Only the shared list needs the lock. Building the entry, which reads file metadata, runs in parallel.
+			ManifestFileSystemEntry manifestFileSystemEntry = new() {
+				RelativePath = Path.GetRelativePath(options.InputDirectoryPath, file.FullName).Replace(Path.DirectorySeparatorChar, Constants.FastpackManifestDirectorySeparatorChar)
+			};
+			if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
 			{
-				ManifestFileSystemEntry manifestFileSystemEntry = new() {
-					RelativePath = Path.GetRelativePath(options.InputDirectoryPath, file.FullName).Replace(Path.DirectorySeparatorChar, Constants.FastpackManifestDirectorySeparatorChar)
-				};
-				if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
-				{
-					manifestFileSystemEntry.CreationDateUtc = file.CreationTimeUtc;
-					manifestFileSystemEntry.LastAccessDateUtc = file.LastAccessTimeUtc;
-					manifestFileSystemEntry.LastWriteDateUtc = file.LastWriteTimeUtc;
-				}
-				if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) && !OperatingSystem.IsWindows())
-					manifestFileSystemEntry.FilePermissions = File.GetUnixFileMode(file.FullName);
-				entry.FileSystemEntries.Add(manifestFileSystemEntry);
+				manifestFileSystemEntry.CreationDateUtc = file.CreationTimeUtc;
+				manifestFileSystemEntry.LastAccessDateUtc = file.LastAccessTimeUtc;
+				manifestFileSystemEntry.LastWriteDateUtc = file.LastWriteTimeUtc;
 			}
+			if (manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) && !OperatingSystem.IsWindows())
+				manifestFileSystemEntry.FilePermissions = File.GetUnixFileMode(file.FullName);
+
+			lock (entry.FileSystemEntries)
+				entry.FileSystemEntries.Add(manifestFileSystemEntry);
 			await Task.CompletedTask;
 		});
 

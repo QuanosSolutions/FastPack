@@ -39,10 +39,12 @@ public class NoCompressionFileCompressor : IFileCompressor
 	public async Task<Stream> CompressFile(string inputDirectory, string inputFile, ushort compressionLevel, Stream targetStream = null)
 	{
 		bool inMemory = targetStream == null;
-		targetStream ??= new MemoryStream();
 
 		await using (Stream inputStream = new FileStream(Path.Combine(inputDirectory, inputFile), FileMode.Open, FileAccess.Read, FileShare.Read, Constants.BufferSize, Constants.OpenFileStreamsAsync))
+		{
+			targetStream ??= new MemoryStream(Constants.GetMemoryStreamCapacity(inputStream.Length));
 			await inputStream.CopyToAsync(targetStream, Constants.GetBufferSize(inputStream.Length));
+		}
 
 		return inMemory ? targetStream : null;
 	}

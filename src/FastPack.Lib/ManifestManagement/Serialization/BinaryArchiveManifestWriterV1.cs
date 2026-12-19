@@ -25,7 +25,9 @@ public class BinaryArchiveManifestWriterV1 : IArchiveManifestWriter
 
 		await using (DeflateStream deflateStream = new(outputStream, CompressionLevel.Optimal, true))
 		{
-			await using (BinaryWriter writer = new(deflateStream, Encoding.UTF8, true))
+			// BinaryWriter writes every value separately. Buffering avoids a call into the compressor for each of them.
+			await using BufferedStream bufferedStream = new(deflateStream, ushort.MaxValue);
+			await using (BinaryWriter writer = new(bufferedStream, Encoding.UTF8, true))
 			{
 				writer.Write((ushort)manifest.HashAlgorithm);
 				writer.Write((ushort)manifest.CompressionAlgorithm);

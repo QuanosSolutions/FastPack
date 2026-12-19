@@ -9,6 +9,7 @@ using FastPack.Lib.Actions;
 using FastPack.Lib.Diff;
 using FastPack.Lib.Logging;
 using FastPack.Lib.ManifestManagement;
+using FastPack.Lib.ManifestManagement.Serialization;
 using FastPack.Lib.Matching;
 using FastPack.Lib.Options;
 using FastPack.Lib.Unpackers;
@@ -142,11 +143,7 @@ public class RoundTripCharacterizationTests
 		string archive = await Pack(source, testContext.TestRootDirectoryPath, compressionAlgorithm, parallelism: parallelism);
 		await Unpack(archive, target, cow, parallelism);
 
-		// Known issue (also on main before any performance change): without copy-on-write optimization the
-		// metadata is set while the target streams are still open, so the final flush on dispose overwrites
-		// the last write time of files that are not written completely unbuffered. Therefore the timestamps
-		// are only verified for the copy-on-write path here.
-		AssertTreeEquals(target, files, cow == OptimizeForCopyOnWriteFilesystem.On);
+		AssertTreeEquals(target, files, true);
 	}
 
 	[Test]
@@ -162,6 +159,49 @@ public class RoundTripCharacterizationTests
 		await Unpack(archive, target, OptimizeForCopyOnWriteFilesystem.On);
 
 		AssertTreeEquals(target, files, true);
+	}
+
+	[Test]
+	public async Task Unpack_With_Copy_On_Write_Restores_A_Mode_Without_Read_Permission_On_Duplicates()
+	{
+		// The return is unreachable after Assert.Ignore, but lets the platform analyzer (CA1416) see the guard.
+		if (OperatingSystem.IsWindows())
+		{
+			Assert.Ignore("Unix file modes are not restored on Windows.");
+			return;
+		}
+
+		using FastPackTestContext testContext = FastPackTestContext.Create(true);
+		string source = Path.Combine(testContext.TestRootDirectoryPath, "source");
+		string target = Path.Combine(testContext.TestRootDirectoryPath, "target");
+		Directory.CreateDirectory(source);
+		File.WriteAllText(Path.Combine(source, "first.txt"), "duplicate");
+		File.WriteAllText(Path.Combine(source, "second.txt"), "duplicate");
+
+		string archive = await Pack(source, testContext.TestRootDirectoryPath, CompressionAlgorithm.Deflate);
+
+		// The source files must stay readable to be packed, so the write-only mode is set in the manifest afterwards.
+		const UnixFileMode writeOnly = UnixFileMode.UserWrite;
+		await using (FileStream stream = new(archive, FileMode.Open, FileAccess.ReadWrite))
+		{
+			IUnpacker unpacker = await new ArchiveUnpackerFactory().GetUnpacker(stream, CreateLogger());
+			Manifest manifest = await unpacker.GetManifestFromStream(stream);
+			ManifestEntry fileEntry = manifest.Entries.Single(e => e.Type == EntryType.File);
+			fileEntry.FileSystemEntries.Should().HaveCount(2);
+			fileEntry.FileSystemEntries.ForEach(e => e.FilePermissions = writeOnly);
+
+			stream.Seek(Constants.FastpackFileDataIndex, SeekOrigin.Begin);
+			using BinaryReader reader = new(stream, System.Text.Encoding.UTF8, true);
+			long manifestIndex = reader.ReadInt64();
+			stream.SetLength(manifestIndex);
+			stream.Seek(manifestIndex, SeekOrigin.Begin);
+			await new BinaryArchiveManifestWriterV1().WriteManifest(stream, manifest);
+		}
+
+		await Unpack(archive, target, OptimizeForCopyOnWriteFilesystem.On);
+
+		File.GetUnixFileMode(Path.Combine(target, "first.txt")).Should().Be(writeOnly);
+		File.GetUnixFileMode(Path.Combine(target, "second.txt")).Should().Be(writeOnly);
 	}
 
 	[Test]
