@@ -24,6 +24,9 @@ public class FilterExcludeBenchmarks
 
 	private List<string> _paths = null!;
 	private HashSet<string> _directories = null!;
+	private string _rootDirectory = null!;
+	private List<string> _fullPaths = null!;
+	private HashSet<string> _fullDirectoryPaths = null!;
 	private PackOptions _options = null!;
 
 	[Params(20_000, 100_000)]
@@ -39,6 +42,10 @@ public class FilterExcludeBenchmarks
 		// like on disk, the parent directories are elements as well
 		_directories = files.SelectMany(f => new[] { f[..f.IndexOf('/')], f[..f.LastIndexOf('/')] }).ToHashSet();
 		_paths = files.Concat(_directories).ToList();
+		// When packing, the filter gets full paths and determines the relative paths with Path.GetRelativePath.
+		_rootDirectory = Path.Combine(Path.GetTempPath(), "FastPack.Benchmarks", "filter-root");
+		_fullPaths = _paths.Select(p => Path.Combine(_rootDirectory, p.Replace('/', Path.DirectorySeparatorChar))).ToList();
+		_fullDirectoryPaths = _directories.Select(p => Path.Combine(_rootDirectory, p.Replace('/', Path.DirectorySeparatorChar))).ToHashSet();
 
 		_options = new PackOptions { FilterType = TextMatchProviderType.Glob };
 		switch (Case)
@@ -59,5 +66,11 @@ public class FilterExcludeBenchmarks
 	public int Apply()
 	{
 		return new Filter().Apply(_paths, _options, '/', p => p, p => _directories.Contains(p)).Count;
+	}
+
+	[Benchmark]
+	public int ApplyWithRelativePathsOfFullPaths()
+	{
+		return new Filter().Apply(_fullPaths, _options, Path.DirectorySeparatorChar, p => Path.GetRelativePath(_rootDirectory, p), p => _fullDirectoryPaths.Contains(p)).Count;
 	}
 }
