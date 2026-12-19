@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Buffers;
 using System.IO;
 using System.Threading.Tasks;
 using FastPack.Lib;
@@ -16,6 +17,18 @@ internal class PooledMemoryStreamTests
 		for (int i = 0; i < length; i++)
 			content[i] = (byte)(i % 251);
 		return content;
+	}
+
+	private static void DirtyPool(int size)
+	{
+		byte[][] arrays = new byte[4][];
+		for (int i = 0; i < arrays.Length; i++)
+		{
+			arrays[i] = ArrayPool<byte>.Shared.Rent(size);
+			arrays[i].AsSpan().Fill(0xFF);
+		}
+		foreach (byte[] array in arrays)
+			ArrayPool<byte>.Shared.Return(array);
 	}
 
 	[TestCase(0, 0, 1)]
@@ -65,6 +78,9 @@ internal class PooledMemoryStreamTests
 	[Test]
 	public void Ensure_Writes_Overwrite_And_Fill_Gaps_With_Zeros()
 	{
+		// The pool does not clear returned arrays. Fill it with non-zero arrays, so the stream gets such chunks and has to clear the gap itself.
+		DirtyPool(10);
+		DirtyPool(PooledMemoryStream.ChunkSize);
 		using PooledMemoryStream stream = new(10);
 		stream.Write(CreateContent(100));
 
