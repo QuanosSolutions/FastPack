@@ -36,7 +36,7 @@ public class HashFilesBenchmarks
 	public void GlobalSetup()
 	{
 		_files = Directory.GetFiles(BenchmarkData.GetSourceDirectory(Scenario), "*", SearchOption.AllDirectories);
-		_hashProvider = Library == HashLibrary.Standart ? new StandartProvider() : new SystemIoHashingProvider();
+		_hashProvider = Library == HashLibrary.Standart ? new StandartProvider() : new XXHashProvider();
 	}
 
 	[Benchmark]
@@ -53,14 +53,6 @@ public class HashFilesBenchmarks
 	private sealed class StandartProvider : IHashProvider
 	{
 		public async Task<string> CalculateHash(Stream stream) => (await Standart.Hash.xxHash.xxHash64.ComputeHashAsync(stream, 512 * 1024)).ToString();
-		public string HashBytesToString(ReadOnlySpan<byte> bytes) => throw new NotSupportedException();
-		public byte[] HashStringToBytes(ReadOnlySpan<char> chars) => throw new NotSupportedException();
-		public int GetHashSizeInBytes() => sizeof(ulong);
-	}
-
-	private sealed class SystemIoHashingProvider : IHashProvider
-	{
-		public async Task<string> CalculateHash(Stream stream) => (await XxHash64LibraryBenchmarks.HashStreamWithSystemIoHashing(stream)).ToString();
 		public string HashBytesToString(ReadOnlySpan<byte> bytes) => throw new NotSupportedException();
 		public byte[] HashStringToBytes(ReadOnlySpan<char> chars) => throw new NotSupportedException();
 		public int GetHashSizeInBytes() => sizeof(ulong);
