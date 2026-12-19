@@ -204,6 +204,41 @@ public class RoundTripCharacterizationTests
 		File.GetUnixFileMode(Path.Combine(target, "second.txt")).Should().Be(writeOnly);
 	}
 
+	[TestCase(OptimizeForCopyOnWriteFilesystem.Off)]
+	[TestCase(OptimizeForCopyOnWriteFilesystem.On)]
+	public async Task Unpack_Restores_All_Timestamps_Of_Duplicates(OptimizeForCopyOnWriteFilesystem cow)
+	{
+		using FastPackTestContext testContext = FastPackTestContext.Create(true);
+		string source = Path.Combine(testContext.TestRootDirectoryPath, "source");
+		string target = Path.Combine(testContext.TestRootDirectoryPath, "target");
+		Directory.CreateDirectory(source);
+		string[] fileNames = { "first.txt", "second.txt", "third.txt" };
+		for (int i = 0; i < fileNames.Length; i++)
+		{
+			string path = Path.Combine(source, fileNames[i]);
+			File.WriteAllText(path, "duplicate");
+			File.SetCreationTimeUtc(path, new DateTime(2020, 1, 1 + i, 1, 2, 3, DateTimeKind.Utc));
+			File.SetLastWriteTimeUtc(path, new DateTime(2020, 2, 1 + i, 1, 2, 3, DateTimeKind.Utc));
+			File.SetLastAccessTimeUtc(path, new DateTime(2020, 3, 1 + i, 1, 2, 3, DateTimeKind.Utc));
+		}
+
+		string archive = await Pack(source, testContext.TestRootDirectoryPath, CompressionAlgorithm.Deflate);
+		ManifestEntry fileEntry = (await ReadManifest(archive)).Entries.Single(e => e.Type == EntryType.File);
+		fileEntry.FileSystemEntries.Should().HaveCount(fileNames.Length);
+
+		await Unpack(archive, target, cow);
+
+		foreach (ManifestFileSystemEntry entry in fileEntry.FileSystemEntries)
+		{
+			string path = Path.Combine(target, entry.RelativePath);
+			File.GetLastWriteTimeUtc(path).Should().Be(entry.LastWriteDateUtc!.Value, $"last write time of '{entry.RelativePath}' must be restored");
+			File.GetLastAccessTimeUtc(path).Should().Be(entry.LastAccessDateUtc!.Value, $"last access time of '{entry.RelativePath}' must be restored");
+			// Linux does not allow setting the creation (birth) time.
+			if (OperatingSystem.IsWindows())
+				File.GetCreationTimeUtc(path).Should().Be(entry.CreationDateUtc!.Value, $"creation time of '{entry.RelativePath}' must be restored");
+		}
+	}
+
 	[Test]
 	public async Task Pack_Produces_Consistent_Manifest()
 	{
