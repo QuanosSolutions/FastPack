@@ -164,8 +164,12 @@ public class RoundTripCharacterizationTests
 	[Test]
 	public async Task Unpack_With_Copy_On_Write_Restores_A_Mode_Without_Read_Permission_On_Duplicates()
 	{
+		// The return is unreachable after Assert.Ignore, but lets the platform analyzer (CA1416) see the guard.
 		if (OperatingSystem.IsWindows())
+		{
 			Assert.Ignore("Unix file modes are not restored on Windows.");
+			return;
+		}
 
 		using FastPackTestContext testContext = FastPackTestContext.Create(true);
 		string source = Path.Combine(testContext.TestRootDirectoryPath, "source");
