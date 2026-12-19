@@ -375,9 +375,9 @@ internal class ArchiveUnpackerV1 : Unpacker
 	private static async Task ReadFromDataStream(SafeFileHandle archiveHandle, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
 	{
 		// The decompressor reads in small (8 KiB) blocks. A buffer that holds the whole entry (up to 1 MiB) reduces the number of file system reads.
-		await using FileRegionStream archiveRegionStream = new(archiveHandle, manifestEntry.DataIndex, manifestEntry.DataSize);
-		await using BufferedStream bufferedStream = new(archiveRegionStream, Constants.GetBufferSize(manifestEntry.DataSize));
-		await readFromStreamAction(bufferedStream);
+		// The buffer is rented from the shared pool, so unpacking does not allocate a new one for every entry.
+		await using FileRegionStream archiveRegionStream = new(archiveHandle, manifestEntry.DataIndex, manifestEntry.DataSize, Constants.GetBufferSize(manifestEntry.DataSize));
+		await readFromStreamAction(archiveRegionStream);
 	}
 
 	private static bool IsCopyOnWriteEnabled(UnpackOptions options)

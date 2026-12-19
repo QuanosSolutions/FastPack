@@ -20,10 +20,15 @@ internal class FileRegionStreamTests
 		return content;
 	}
 
-	[TestCase(1)]
-	[TestCase(7)]
-	[TestCase(4096)]
-	public async Task Ensure_Reads_Return_Exactly_The_Region(int chunkSize)
+	[TestCase(1, 0)]
+	[TestCase(7, 0)]
+	[TestCase(4096, 0)]
+	[TestCase(1, 64)]
+	[TestCase(7, 64)]
+	[TestCase(4096, 64)]
+	[TestCase(7, 5000)]
+	[TestCase(4096, 1024 * 1024)]
+	public async Task Ensure_Reads_Return_Exactly_The_Region(int chunkSize, int bufferSize)
 	{
 		using FastPackTestContext testContext = FastPackTestContext.Create(true);
 		string path = Path.Combine(testContext.TestRootDirectoryPath, "data.bin");
@@ -31,8 +36,8 @@ internal class FileRegionStreamTests
 		await File.WriteAllBytesAsync(path, content);
 		using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.Asynchronous);
 
-		await using FileRegionStream syncStream = new(handle, 1234, 5000);
-		await using FileRegionStream asyncStream = new(handle, 1234, 5000);
+		await using FileRegionStream syncStream = new(handle, 1234, 5000, bufferSize);
+		await using FileRegionStream asyncStream = new(handle, 1234, 5000, bufferSize);
 		MemoryStream syncResult = new();
 		MemoryStream asyncResult = new();
 		byte[] buffer = new byte[chunkSize];
@@ -67,6 +72,36 @@ internal class FileRegionStreamTests
 	}
 
 	[Test]
+	public async Task Ensure_Buffered_Reads_Follow_Seeks()
+	{
+		using FastPackTestContext testContext = FastPackTestContext.Create(true);
+		string path = Path.Combine(testContext.TestRootDirectoryPath, "data.bin");
+		byte[] content = CreateContent(1000);
+		await File.WriteAllBytesAsync(path, content);
+		using SafeFileHandle handle = File.OpenHandle(path, FileMode.Open, FileAccess.Read, FileShare.Read, FileOptions.Asynchronous);
+
+		await using FileRegionStream stream = new(handle, 100, 800, 64);
+		byte[] buffer = new byte[10];
+
+		// read inside the buffer, seek back into it, then seek far behind it
+		(await stream.ReadAsync(buffer.AsMemory())).Should().Be(10);
+		buffer.Should().Equal(content.AsSpan(100, 10).ToArray());
+		stream.Seek(5, SeekOrigin.Begin);
+		stream.Read(buffer, 0, buffer.Length).Should().Be(10);
+		buffer.Should().Equal(content.AsSpan(105, 10).ToArray());
+		stream.Seek(700, SeekOrigin.Begin);
+		(await stream.ReadAsync(buffer.AsMemory())).Should().Be(10);
+		buffer.Should().Equal(content.AsSpan(800, 10).ToArray());
+		stream.Seek(60, SeekOrigin.Begin);
+		stream.Read(buffer, 0, buffer.Length).Should().Be(10);
+		buffer.Should().Equal(content.AsSpan(160, 10).ToArray());
+		stream.Seek(-5, SeekOrigin.End);
+		(await stream.ReadAsync(buffer.AsMemory())).Should().Be(5);
+		buffer.AsSpan(0, 5).ToArray().Should().Equal(content.AsSpan(895, 5).ToArray());
+		stream.Position.Should().Be(800);
+	}
+
+	[Test]
 	public void Ensure_Read_After_Closing_The_Handle_Throws()
 	{
 		using FastPackTestContext testContext = FastPackTestContext.Create(true);
@@ -88,7 +123,8 @@ internal class FileRegionStreamTests
 		string path = Path.Combine(testContext.TestRootDirectoryPath, "data.bin");
 		File.WriteAllBytes(path, CreateContent(100));
 		using SafeFileHandle handle = File.OpenHandle(path);
-		FileRegionStream stream = new(handle, 0, 100);
+		FileRegionStream stream = new(handle, 0, 100, 64);
+		stream.ReadByte().Should().Be(0);
 		stream.Dispose();
 
 		Action act = () => stream.ReadByte();
