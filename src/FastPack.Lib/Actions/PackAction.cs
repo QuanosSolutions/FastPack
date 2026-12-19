@@ -152,13 +152,19 @@ public class PackAction : IAction
 					return manifestEntry.ToIEnumerable();
 				},
 				async manifestEntry => {
+					try
+					{
 						// the stream is already compressed .. just write it to the zipstream
-					manifestEntry.CompressedStream.Seek(0, SeekOrigin.Begin);
-					await archiveFileWriter.WriteFileData(stream, manifestEntry, async outputStream => await manifestEntry.CompressedStream.CopyToAsync(outputStream));
+						manifestEntry.CompressedStream.Seek(0, SeekOrigin.Begin);
+						await archiveFileWriter.WriteFileData(stream, manifestEntry, async outputStream => await manifestEntry.CompressedStream.CopyToAsync(outputStream));
+					}
+					finally
+					{
+						// free memory and return the chunks to the pool, also if writing fails
+						await manifestEntry.CompressedStream.DisposeAsync();
+						manifestEntry.CompressedStream = null;
+					}
 
-						// free memory
-					await manifestEntry.CompressedStream.DisposeAsync();
-					manifestEntry.CompressedStream = null;
 					if (!Options.ShowProgress)
 						return;
 
