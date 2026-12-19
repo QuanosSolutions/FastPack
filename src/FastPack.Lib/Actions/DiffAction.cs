@@ -157,7 +157,7 @@ public class DiffAction : IAction
 
 		if (changedEntries != null)
 		{
-			List<(string First, string Second)> changedFilePaths = changedEntries.Select(p => (First: p.First.RelativePath, Second: p.First.RelativePath)).ToList();
+			List<(string First, string Second)> changedFilePaths = changedEntries.Select(p => (First: p.First.RelativePath, Second: p.Second.RelativePath)).ToList();
 			List<string> changeFilePathsOld = changedFilePaths.Select(p => p.First).ToList();
 			List<string> changeFilePathsNew = changedFilePaths.Select(p => p.Second).ToList();
 

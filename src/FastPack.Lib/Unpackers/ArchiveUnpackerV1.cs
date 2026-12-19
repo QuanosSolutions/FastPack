@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
+using Microsoft.Win32.SafeHandles;
 using FastPack.Lib.Compression;
 using FastPack.Lib.Logging;
 using FastPack.Lib.ManifestManagement;
@@ -228,10 +229,15 @@ internal class ArchiveUnpackerV1 : Unpacker
 								}
 							}));
 
+			// The metadata is set on the open handles after all data is flushed. Setting it before the flush lets the
+			// final write update the last write time again, and setting it by path after closing the files reopens
+			// every file, which is much slower on Windows.
+			int index = 0;
 			foreach (var entry in manifestEntry.FileSystemEntries)
 			{
-				string path = Path.Combine(options.OutputDirectoryPath, entry.RelativePath);
-				SetMetadata(manifest, path, entry, options);
+				FileStream fileStream = fileStreams[index++];
+				await fileStream.FlushAsync();
+				SetMetadata(manifest, fileStream.SafeFileHandle, entry, options);
 			}
 		}
 		finally
@@ -247,10 +253,21 @@ internal class ArchiveUnpackerV1 : Unpacker
 			string inputFile, IFileCompressor fileCompressor)
 	{
 		ManifestFileSystemEntry firstEntry = manifestEntry.FileSystemEntries.First();
+		bool hasDuplicates = manifestEntry.FileSystemEntries.Count > 1;
 
 		string firstTargetFile = Path.Combine(options.OutputDirectoryPath, firstEntry.RelativePath);
 		await using (FileStream fileStream = new(firstTargetFile, FileMode.Create, FileAccess.Write, FileShare.None, Constants.BufferSize, Constants.OpenFileStreamsAsync))
+		{
 			await ReadFromDataStream(inputFile, manifestEntry, async decompressionStream => await fileCompressor.DecompressFile(decompressionStream, fileStream));
+			if (!hasDuplicates)
+			{
+				await fileStream.FlushAsync();
+				SetMetadata(manifest, fileStream.SafeFileHandle, firstEntry, options);
+			}
+		}
+
+		if (!hasDuplicates)
+			return;
 
 		foreach (ManifestFileSystemEntry entry in manifestEntry.FileSystemEntries.Skip(1))
 		{
@@ -258,6 +275,9 @@ internal class ArchiveUnpackerV1 : Unpacker
 			File.Copy(firstTargetFile, nextTargetFile, true);
 			SetMetadata(manifest, nextTargetFile, entry, options);
 		}
+
+		// The metadata of the first file is set after the duplicates are copied from it: a restored mode without read
+		// permission would make File.Copy fail, and reading the file for the copies could change its last access time.
 		SetMetadata(manifest, firstTargetFile, firstEntry, options);
 	}
 
@@ -269,7 +289,7 @@ internal class ArchiveUnpackerV1 : Unpacker
 
 	private void SetMetadata(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates))
+		if (ShouldRestoreDates(manifest, options))
 		{
 			File.SetLastWriteTimeUtc(targetFile, manifestFileSystemEntry.LastWriteDateUtc!.Value);
 			File.SetLastAccessTimeUtc(targetFile, manifestFileSystemEntry.LastAccessDateUtc!.Value);
@@ -279,17 +299,43 @@ internal class ArchiveUnpackerV1 : Unpacker
 		SetPermissionsOnUnixSystems(manifest, targetFile, manifestFileSystemEntry, options);
 	}
 
+	private void SetMetadata(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		if (ShouldRestoreDates(manifest, options))
+		{
+			File.SetLastWriteTimeUtc(targetFileHandle, manifestFileSystemEntry.LastWriteDateUtc!.Value);
+			File.SetLastAccessTimeUtc(targetFileHandle, manifestFileSystemEntry.LastAccessDateUtc!.Value);
+			File.SetCreationTimeUtc(targetFileHandle, manifestFileSystemEntry.CreationDateUtc!.Value);
+		}
+
+		SetPermissionsOnUnixSystems(manifest, targetFileHandle, manifestFileSystemEntry, options);
+	}
+
+	private static bool ShouldRestoreDates(Manifest manifest, UnpackOptions options)
+	{
+		return options.RestoreDates && manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemDates);
+	}
+
 	[ExcludeFromCodeCoverage]
 	private void SetPermissionsOnUnixSystems(Manifest manifest, string targetFile, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
 	{
-		if (!options.RestorePermissions ||
-		    !manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) ||
-		    OperatingSystem.IsWindows())
-			return;
-		if (manifestFileSystemEntry.FilePermissions.HasValue)
-		{
-			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions.Value);
-		}
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFile, manifestFileSystemEntry.FilePermissions!.Value);
+	}
+
+	[ExcludeFromCodeCoverage]
+	private void SetPermissionsOnUnixSystems(Manifest manifest, SafeFileHandle targetFileHandle, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		if (!OperatingSystem.IsWindows() && ShouldSetPermissionsOnUnixSystems(manifest, manifestFileSystemEntry, options))
+			File.SetUnixFileMode(targetFileHandle, manifestFileSystemEntry.FilePermissions!.Value);
+	}
+
+	[ExcludeFromCodeCoverage]
+	private static bool ShouldSetPermissionsOnUnixSystems(Manifest manifest, ManifestFileSystemEntry manifestFileSystemEntry, UnpackOptions options)
+	{
+		return options.RestorePermissions &&
+		       manifest.MetaDataOptions.HasFlag(MetaDataOptions.IncludeFileSystemPermissions) &&
+		       manifestFileSystemEntry.FilePermissions.HasValue;
 	}
 
 	private async Task ReadFromDataStream(string inputFile, ManifestEntry manifestEntry, Func<Stream, Task> readFromStreamAction)
