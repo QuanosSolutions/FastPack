@@ -18,7 +18,7 @@ public class UnpackBenchmarks
 	private string _archivePath = null!;
 	private string _outputDirectory = null!;
 
-	[Params(Scenario.ManySmallFiles, Scenario.FewLargeFiles)]
+	[Params(Scenario.ManySmallFiles, Scenario.MediumFiles, Scenario.FewLargeFiles)]
 	public Scenario Scenario { get; set; }
 
 	[Params(OptimizeForCopyOnWriteFilesystem.Off, OptimizeForCopyOnWriteFilesystem.On)]

@@ -17,7 +17,7 @@ public class PackBenchmarks
 	private string _workDirectory = null!;
 	private string _archivePath = null!;
 
-	[Params(Scenario.ManySmallFiles, Scenario.FewLargeFiles)]
+	[Params(Scenario.ManySmallFiles, Scenario.MediumFiles, Scenario.FewLargeFiles)]
 	public Scenario Scenario { get; set; }
 
 	[Params(CompressionAlgorithm.Deflate, CompressionAlgorithm.NoCompression)]
