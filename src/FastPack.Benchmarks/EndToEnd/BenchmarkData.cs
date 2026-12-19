@@ -9,7 +9,9 @@ public enum Scenario
 	/// <summary>6 files of 48 MiB (half compressible, half random) plus 2 duplicates.</summary>
 	FewLargeFiles,
 	/// <summary>200 files between 200 bytes and 16 KiB, each stored 50 times in different directories (10,000 files).</summary>
-	ManyDuplicates
+	ManyDuplicates,
+	/// <summary>1,000 files between 32 KiB and 1 MiB (two thirds compressible, one third random) in 20 directories.</summary>
+	MediumFiles
 }
 
 /// <summary>
@@ -68,6 +70,9 @@ internal static class BenchmarkData
 			case Scenario.ManyDuplicates:
 				CreateManyDuplicates(directory, modified);
 				break;
+			case Scenario.MediumFiles:
+				CreateMediumFiles(directory, modified);
+				break;
 			default:
 				throw new ArgumentOutOfRangeException(nameof(scenario), scenario, null);
 		}
@@ -122,6 +127,19 @@ internal static class BenchmarkData
 					continue; // removed
 				WriteFile(Path.Combine(directory, $"copy{copy:D2}", $"group{source % 10}", $"file{source:D3}.dat"), content);
 			}
+		}
+	}
+
+	private static void CreateMediumFiles(string directory, bool modified)
+	{
+		Random random = new(2342);
+		for (int i = 0; i < 1_000; i++)
+		{
+			int size = random.Next(32 * 1024, 1024 * 1024);
+			byte[] content = i % 3 == 2 ? CreateRandomContent(random, size) : CreateCompressibleContent(random, size);
+			if (modified && i % 100 == 1)
+				continue; // removed
+			WriteFile(Path.Combine(directory, $"dir{i % 20:D2}", $"file{i:D4}.bin"), content);
 		}
 	}
 

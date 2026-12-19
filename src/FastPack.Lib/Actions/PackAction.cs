@@ -137,16 +137,34 @@ public class PackAction : IAction
 			// process parallel entries
 			await LimitParallelProducerConsumer.ProcessData(parallelFileEntries,
 				async manifestEntry => {
-					manifestEntry.CompressedStream = await compressor.CompressFile(Options.InputDirectoryPath, manifestEntry.FileSystemEntries.First().RelativePath, compressionLevel);
+					// The compressed data is kept in pooled chunks until it is written, so packing does not allocate a growing array for every file.
+					PooledMemoryStream compressedStream = new(manifestEntry.OriginalSize);
+					try
+					{
+						await compressor.CompressFile(Options.InputDirectoryPath, manifestEntry.FileSystemEntries.First().RelativePath, compressionLevel, compressedStream);
+					}
+					catch
+					{
+						await compressedStream.DisposeAsync();
+						throw;
+					}
+					manifestEntry.CompressedStream = compressedStream;
 					return manifestEntry.ToIEnumerable();
 				},
 				async manifestEntry => {
+					try
+					{
 						// the stream is already compressed .. just write it to the zipstream
-					manifestEntry.CompressedStream.Seek(0, SeekOrigin.Begin);
-					await archiveFileWriter.WriteFileData(stream, manifestEntry, async outputStream => await manifestEntry.CompressedStream.CopyToAsync(outputStream));
+						manifestEntry.CompressedStream.Seek(0, SeekOrigin.Begin);
+						await archiveFileWriter.WriteFileData(stream, manifestEntry, async outputStream => await manifestEntry.CompressedStream.CopyToAsync(outputStream));
+					}
+					finally
+					{
+						// free memory and return the chunks to the pool, also if writing fails
+						await manifestEntry.CompressedStream.DisposeAsync();
+						manifestEntry.CompressedStream = null;
+					}
 
-						// free memory
-					manifestEntry.CompressedStream = null;
 					if (!Options.ShowProgress)
 						return;
 
