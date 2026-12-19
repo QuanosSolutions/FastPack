@@ -152,7 +152,8 @@ internal sealed class FileRegionStream : Stream
 		return true;
 	}
 
-	private bool ShouldFillBuffer(int count) => count < _bufferSize;
+	// A read that reaches the end of the region gains nothing from the buffer and would only copy the data once more.
+	private bool ShouldFillBuffer(int count) => count < _bufferSize && count < _length - _position;
 
 	/// <summary>Rents the buffer if needed and moves it to the current position. Returns the part of the buffer to fill.</summary>
 	private Memory<byte> RentBuffer()

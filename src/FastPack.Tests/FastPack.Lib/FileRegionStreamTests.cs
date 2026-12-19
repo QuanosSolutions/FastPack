@@ -28,6 +28,7 @@ internal class FileRegionStreamTests
 	[TestCase(4096, 64)]
 	[TestCase(7, 5000)]
 	[TestCase(4096, 1024 * 1024)]
+	[TestCase(8192, 1024 * 1024)]
 	public async Task Ensure_Reads_Return_Exactly_The_Region(int chunkSize, int bufferSize)
 	{
 		using FastPackTestContext testContext = FastPackTestContext.Create(true);
